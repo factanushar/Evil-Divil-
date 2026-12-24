@@ -1,161 +1,390 @@
-import sqlite3
+# ==========================================
+# FORCE JOIN MANAGER
+# BROADCAST SYSTEM
+# ==========================================
+
 import logging
+import time
+import threading
 
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from configuration import MAIN_ADMIN_ID, DATABASE_FILE
+from configuration import MAIN_ADMIN_IDS
+
+from database.database import get_broadcast_users
 
 logger = logging.getLogger(__name__)
 
+# Pending broadcasts: one per admin
+PENDING_BROADCASTS = {}
 
-def register_broadcast_handlers(bot):
+# Prevent duplicate confirmation
+BROADCAST_LOCK = threading.Lock()
 
-    @bot.message_handler(commands=["broadcast"])
-    def broadcast_command(message):
-        if message.from_user.id != MAIN_ADMIN_ID:
-            return
 
-        msg = bot.send_message(
-            message.chat.id,
-            "📢 <b>Broadcast Panel</b>\n\n"
-            "Apna broadcast message bhejiye.\n"
-            "HTML formatting supported hai.\n\n"
-            "Cancel karne ke liye /cancel bhejein."
-        )
+# ==========================================
+# ADMIN CHECK
+# ==========================================
 
-        bot.register_next_step_handler(msg, receive_broadcast)
+def is_admin(user_id):
+    return user_id in MAIN_ADMIN_IDS
 
-    def receive_broadcast(message):
-        if message.from_user.id != MAIN_ADMIN_ID:
-            return
 
-        if message.text and message.text.strip().lower() == "/cancel":
-            bot.send_message(message.chat.id, "❌ Broadcast cancelled.")
-            return
+# ==========================================
+# START BROADCAST
+# ==========================================
 
-        if not message.text:
-            msg = bot.send_message(
-                message.chat.id,
-                "⚠️ Please text message bhejiye."
-            )
-            bot.register_next_step_handler(msg, receive_broadcast)
-            return
+def start_broadcast(bot, chat_id, admin_id):
 
-        broadcast_text = message.text
+    if not is_admin(admin_id):
+        return
 
-        keyboard = InlineKeyboardMarkup(row_width=2)
-        keyboard.add(
-            InlineKeyboardButton(
-                "🚀 Confirm Broadcast",
-                callback_data="broadcast_confirm"
-            ),
-            InlineKeyboardButton(
-                "❌ Cancel",
-                callback_data="broadcast_cancel"
-            )
-        )
-
-        preview = bot.send_message(
-            message.chat.id,
-            "📢 <b>Broadcast Preview</b>\n\n"
-            f"{broadcast_text}\n\n"
-            "━━━━━━━━━━━━━━\n"
-            "Kya aap ye message sabhi registered users ko bhejna chahte hain?",
-            reply_markup=keyboard
-        )
-
-        bot._pending_broadcast = {
-            "text": broadcast_text,
-            "admin_id": message.from_user.id,
-            "message_id": preview.message_id,
-            "chat_id": message.chat.id
-        }
-
-    @bot.callback_query_handler(
-        func=lambda call: call.data in [
-            "broadcast_confirm",
-            "broadcast_cancel"
-        ]
+    msg = bot.send_message(
+        chat_id,
+        "📢 <b>BROADCAST PANEL</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "Send the message you want to broadcast.\n\n"
+        "You can use HTML formatting.\n\n"
+        "❌ Send /cancel to cancel.",
+        parse_mode="HTML"
     )
-    def broadcast_callback(call):
-        if call.from_user.id != MAIN_ADMIN_ID:
-            bot.answer_callback_query(call.id, "⛔ Access denied.")
-            return
 
-        pending = getattr(bot, "_pending_broadcast", None)
+    bot.register_next_step_handler(
+        msg,
+        receive_broadcast,
+        admin_id
+    )
 
-        if not pending or pending["admin_id"] != call.from_user.id:
-            bot.answer_callback_query(call.id, "⚠️ No pending broadcast.")
-            return
 
-        if call.data == "broadcast_cancel":
-            bot._pending_broadcast = None
+# ==========================================
+# RECEIVE BROADCAST MESSAGE
+# ==========================================
 
-            bot.edit_message_text(
-                "❌ <b>Broadcast cancelled.</b>",
-                call.message.chat.id,
-                call.message.message_id
+def receive_broadcast(message, admin_id):
+
+    if not is_admin(message.from_user.id):
+        return
+
+    if message.from_user.id != admin_id:
+        return
+
+    if message.content_type != "text":
+
+        msg = message.bot.send_message(
+            message.chat.id,
+            "❌ Currently, only text broadcasts are supported.\n\n"
+            "Please send a text message or /cancel."
+        )
+
+        message.bot.register_next_step_handler(
+            msg,
+            receive_broadcast,
+            admin_id
+        )
+        return
+
+    broadcast_text = message.text.strip()
+
+    if broadcast_text.lower() == "/cancel":
+
+        message.bot.send_message(
+            message.chat.id,
+            "❌ Broadcast cancelled."
+        )
+        return
+
+    if not broadcast_text:
+
+        msg = message.bot.send_message(
+            message.chat.id,
+            "❌ Message cannot be empty. Send again or /cancel."
+        )
+
+        message.bot.register_next_step_handler(
+            msg,
+            receive_broadcast,
+            admin_id
+        )
+        return
+
+    try:
+        users = get_broadcast_users()
+    except Exception:
+
+        logger.exception("Unable to fetch broadcast users")
+
+        message.bot.send_message(
+            message.chat.id,
+            "❌ Unable to fetch users from database."
+        )
+        return
+
+    if not users:
+
+        message.bot.send_message(
+            message.chat.id,
+            "📭 <b>No Broadcast Users Found</b>\n\n"
+            "Users must first open the bot privately and send /start.",
+            parse_mode="HTML"
+        )
+        return
+
+    markup = InlineKeyboardMarkup(row_width=2)
+
+    markup.add(
+        InlineKeyboardButton(
+            "✅ Confirm Broadcast",
+            callback_data="broadcast_confirm"
+        ),
+        InlineKeyboardButton(
+            "❌ Cancel",
+            callback_data="broadcast_cancel"
+        )
+    )
+
+    PENDING_BROADCASTS[admin_id] = {
+        "text": broadcast_text,
+        "admin_id": admin_id,
+        "chat_id": message.chat.id,
+        "user_count": len(users)
+    }
+
+    preview = (
+        "📢 <b>BROADCAST PREVIEW</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"{broadcast_text}\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"👥 Recipients: <b>{len(users)}</b>\n\n"
+        "Do you want to send this broadcast?"
+    )
+
+    try:
+
+        message.bot.send_message(
+            message.chat.id,
+            preview,
+            reply_markup=markup,
+            parse_mode="HTML"
+        )
+
+    except Exception:
+
+        logger.exception("Broadcast preview error")
+
+        PENDING_BROADCASTS.pop(admin_id, None)
+
+        message.bot.send_message(
+            message.chat.id,
+            "❌ Preview failed. Check your HTML formatting."
+        )
+
+
+# ==========================================
+# SEND BROADCAST
+# ==========================================
+
+def send_broadcast(bot, admin_id):
+
+    if not BROADCAST_LOCK.acquire(blocking=False):
+
+        bot.send_message(
+            admin_id,
+            "⚠️ Another broadcast is already running."
+        )
+        return
+
+    try:
+
+        pending = PENDING_BROADCASTS.pop(admin_id, None)
+
+        if not pending:
+            bot.send_message(
+                admin_id,
+                "⚠️ No pending broadcast found."
             )
-            bot.answer_callback_query(call.id)
             return
 
         broadcast_text = pending["text"]
-        bot._pending_broadcast = None
+
+        try:
+            users = get_broadcast_users()
+        except Exception:
+
+            logger.exception("Broadcast user query failed")
+
+            bot.send_message(
+                admin_id,
+                "❌ Unable to fetch broadcast users."
+            )
+            return
+
+        if not users:
+
+            bot.send_message(
+                admin_id,
+                "📭 No private users found for broadcasting."
+            )
+            return
+
+        status = bot.send_message(
+            admin_id,
+            "⏳ <b>Broadcast Started...</b>\n\n"
+            f"👥 Total Users: {len(users)}",
+            parse_mode="HTML"
+        )
+
+        sent = 0
+        failed = 0
+
+        for user_id in users:
+
+            try:
+
+                bot.send_message(
+                    user_id,
+                    broadcast_text,
+                    parse_mode="HTML"
+                )
+
+                sent += 1
+
+            except Exception as error:
+
+                failed += 1
+
+                logger.warning(
+                    "Broadcast failed for user %s: %s",
+                    user_id,
+                    error
+                )
+
+            # Avoid sending requests too quickly
+            time.sleep(0.05)
+
+        result = (
+            "✅ <b>BROADCAST COMPLETED</b>\n"
+            "━━━━━━━━━━━━━━━━━━\n\n"
+            f"👥 Total Users: <b>{len(users)}</b>\n"
+            f"✅ Successfully Sent: <b>{sent}</b>\n"
+            f"❌ Failed: <b>{failed}</b>\n\n"
+            "━━━━━━━━━━━━━━━━━━"
+        )
 
         bot.edit_message_text(
-            "⏳ <b>Broadcast started...</b>",
-            call.message.chat.id,
-            call.message.message_id
+            result,
+            status.chat.id,
+            status.message_id,
+            parse_mode="HTML"
+        )
+
+    except Exception:
+
+        logger.exception("Broadcast execution error")
+
+        bot.send_message(
+            admin_id,
+            "❌ Broadcast stopped due to an unexpected error."
+        )
+
+    finally:
+
+        BROADCAST_LOCK.release()
+
+
+# ==========================================
+# REGISTER BROADCAST HANDLERS
+# ==========================================
+
+def register_broadcast_handlers(bot):
+
+    # --------------------------------------
+    # OPTIONAL /broadcast COMMAND
+    # --------------------------------------
+
+    @bot.message_handler(commands=["broadcast"])
+    def broadcast_command(message):
+
+        if not is_admin(message.from_user.id):
+
+            bot.reply_to(
+                message,
+                "⛔ You are not authorized."
+            )
+            return
+
+        start_broadcast(
+            bot,
+            message.chat.id,
+            message.from_user.id
+        )
+
+    # --------------------------------------
+    # CONFIRM / CANCEL CALLBACKS
+    # --------------------------------------
+
+    @bot.callback_query_handler(
+        func=lambda call: call.data in (
+            "broadcast_confirm",
+            "broadcast_cancel"
+        )
+    )
+    def broadcast_callback(call):
+
+        admin_id = call.from_user.id
+
+        if not is_admin(admin_id):
+
+            bot.answer_callback_query(
+                call.id,
+                "⛔ Access Denied!",
+                show_alert=True
+            )
+            return
+
+        pending = PENDING_BROADCASTS.get(admin_id)
+
+        if not pending:
+
+            bot.answer_callback_query(
+                call.id,
+                "No pending broadcast found.",
+                show_alert=True
+            )
+            return
+
+        if call.data == "broadcast_cancel":
+
+            PENDING_BROADCASTS.pop(admin_id, None)
+
+            bot.answer_callback_query(
+                call.id,
+                "Broadcast cancelled."
+            )
+
+            bot.edit_message_text(
+                "❌ <b>Broadcast Cancelled</b>",
+                call.message.chat.id,
+                call.message.message_id,
+                parse_mode="HTML"
+            )
+
+            return
+
+        bot.answer_callback_query(
+            call.id,
+            "Broadcast started!"
         )
 
         try:
-            conn = sqlite3.connect(DATABASE_FILE)
-            cursor = conn.cursor()
 
-            cursor.execute("""
-                SELECT user_id
-                FROM users
-                WHERE is_bot = 0
-            """)
-
-            users = cursor.fetchall()
-            conn.close()
-
-            success = 0
-            failed = 0
-
-            for row in users:
-                user_id = row[0]
-
-                try:
-                    bot.send_message(
-                        user_id,
-                        broadcast_text,
-                        parse_mode="HTML"
-                    )
-                    success += 1
-
-                except Exception as error:
-                    failed += 1
-                    logger.warning(
-                        "Broadcast failed for user %s: %s",
-                        user_id,
-                        error
-                    )
-
-            bot.send_message(
-                MAIN_ADMIN_ID,
-                "✅ <b>Broadcast Completed</b>\n\n"
-                f"👥 Total Users: <b>{len(users)}</b>\n"
-                f"✅ Successfully Sent: <b>{success}</b>\n"
-                f"❌ Failed: <b>{failed}</b>"
+            bot.edit_message_text(
+                "⏳ <b>Broadcast is starting...</b>",
+                call.message.chat.id,
+                call.message.message_id,
+                parse_mode="HTML"
             )
 
         except Exception:
-            logger.exception("Broadcast failed.")
-            bot.send_message(
-                MAIN_ADMIN_ID,
-                "❌ Broadcast failed. Please check the bot logs."
-            )
+            pass
 
-        bot.answer_callback_query(call.id)
+        send_broadcast(bot, admin_id)
