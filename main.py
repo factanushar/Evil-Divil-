@@ -4,8 +4,8 @@
 # ==========================================
 
 import logging
-import telebot
 import sys
+import telebot
 
 from configuration import (
     BOT_TOKEN,
@@ -14,11 +14,13 @@ from configuration import (
 )
 
 from database.database import init_database
+from handlers.admin import register_admin_handlers
+from handlers.groups import register_group_handlers
 
 
-# ==========================================
+# ------------------------------------------
 # LOGGING
-# ==========================================
+# ------------------------------------------
 
 logging.basicConfig(
     level=getattr(logging, LOG_LEVEL.upper(), logging.INFO),
@@ -28,13 +30,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-# ==========================================
+# ------------------------------------------
 # BOT INITIALIZATION
-# ==========================================
-
-if not BOT_TOKEN or BOT_TOKEN == "YOUR_BOT_TOKEN":
-    logger.error("Bot token is missing!")
-    sys.exit(1)
+# ------------------------------------------
 
 bot = telebot.TeleBot(
     BOT_TOKEN,
@@ -43,44 +41,64 @@ bot = telebot.TeleBot(
 )
 
 
-# ==========================================
+# ------------------------------------------
 # DATABASE INITIALIZATION
-# ==========================================
+# ------------------------------------------
 
 try:
     init_database()
-    logger.info("Database initialized successfully!")
+    logger.info("Database initialized successfully.")
 
 except Exception as error:
     logger.exception("Database initialization failed: %s", error)
     sys.exit(1)
 
 
-# ==========================================
-# BOT INFORMATION
-# ==========================================
+# ------------------------------------------
+# HANDLERS REGISTRATION
+# ------------------------------------------
+
+register_admin_handlers(bot)
+register_group_handlers(bot)
+
+
+# ------------------------------------------
+# START COMMAND
+# ------------------------------------------
+
+@bot.message_handler(commands=["start"])
+def start_command(message):
+
+    bot.send_message(
+        message.chat.id,
+        f"👋 Welcome to <b>{BOT_NAME}</b>!\n\n"
+        "Bot is running successfully."
+    )
+
+
+# ------------------------------------------
+# PING COMMAND
+# ------------------------------------------
 
 @bot.message_handler(commands=["ping"])
 def ping_command(message):
 
     bot.reply_to(
         message,
-        "🟢 <b>Bot is Online!</b>\n\n"
-        f"🤖 {BOT_NAME}"
+        "🟢 Bot is Online!"
     )
 
 
-# ==========================================
-# STARTUP
-# ==========================================
+# ------------------------------------------
+# BOT RUNNER
+# ------------------------------------------
 
-def main():
-
-    logger.info("%s is starting...", BOT_NAME)
+if __name__ == "__main__":
 
     try:
-
         bot.remove_webhook()
+
+        logger.info("%s started successfully.", BOT_NAME)
 
         bot.infinity_polling(
             skip_pending=True,
@@ -89,17 +107,7 @@ def main():
         )
 
     except KeyboardInterrupt:
-
         logger.info("Bot stopped manually.")
 
     except Exception as error:
-
-        logger.exception("Bot stopped due to error: %s", error)
-
-
-# ==========================================
-# RUN BOT
-# ==========================================
-
-if __name__ == "__main__":
-    main()
+        logger.exception("Bot stopped due to an error: %s", error)
