@@ -1,5 +1,5 @@
 # ==========================================
-# FORCE JOIN MANAGER BOT
+# FORCE JOIN MANAGER
 # ADMIN KEYBOARDS
 # ==========================================
 
@@ -16,22 +16,25 @@ def admin_main_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "🎯 Target Groups",
+            "🎯 Target Groups & Channels",
             callback_data="admin_target_groups"
-        ),
-        InlineKeyboardButton(
-            "📢 Manage Channels",
-            callback_data="admin_channels"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "👥 Manage Groups",
-            callback_data="admin_groups"
+            "📢 Required Channels",
+            callback_data="admin_channels"
         ),
         InlineKeyboardButton(
-            "📥 Source Groups",
+            "👥 Required Groups",
+            callback_data="admin_groups"
+        )
+    )
+
+    markup.add(
+        InlineKeyboardButton(
+            "🔗 Source Groups",
             callback_data="admin_source_groups"
         )
     )
@@ -56,6 +59,13 @@ def admin_main_keyboard():
 
     markup.add(
         InlineKeyboardButton(
+            "📢 Broadcast",
+            callback_data="admin_broadcast"
+        )
+    )
+
+    markup.add(
+        InlineKeyboardButton(
             "💾 Manual Backup",
             callback_data="admin_backup"
         ),
@@ -65,18 +75,11 @@ def admin_main_keyboard():
         )
     )
 
-    markup.add(
-        InlineKeyboardButton(
-            "📢 Broadcast",
-            callback_data="admin_broadcast"
-        )
-    )
-
     return markup
 
 
 # ==========================================
-# TARGET GROUP KEYBOARD
+# TARGET GROUPS & CHANNELS
 # ==========================================
 
 def target_group_keyboard():
@@ -89,21 +92,28 @@ def target_group_keyboard():
             callback_data="add_target_group"
         ),
         InlineKeyboardButton(
-            "📋 All Target Groups",
+            "➕ Add Target Channel",
+            callback_data="add_target_channel"
+        )
+    )
+
+    markup.add(
+        InlineKeyboardButton(
+            "📋 All Targets",
             callback_data="list_target_groups"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "🗑 Remove Target Group",
+            "🗑 Remove Target",
             callback_data="remove_target_group"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "🔙 Back",
+            "🔙 Main Menu",
             callback_data="admin_home"
         )
     )
@@ -112,7 +122,7 @@ def target_group_keyboard():
 
 
 # ==========================================
-# CHANNEL KEYBOARD
+# REQUIRED CHANNELS
 # ==========================================
 
 def channel_keyboard():
@@ -125,7 +135,7 @@ def channel_keyboard():
             callback_data="add_channel"
         ),
         InlineKeyboardButton(
-            "📋 All Channels",
+            "📋 List Channels",
             callback_data="list_channels"
         )
     )
@@ -139,7 +149,7 @@ def channel_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "🔙 Back",
+            "🔙 Main Menu",
             callback_data="admin_home"
         )
     )
@@ -148,7 +158,7 @@ def channel_keyboard():
 
 
 # ==========================================
-# REQUIRED GROUP KEYBOARD
+# REQUIRED GROUPS
 # ==========================================
 
 def required_group_keyboard():
@@ -157,25 +167,25 @@ def required_group_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "➕ Add Required Group",
+            "➕ Add Group",
             callback_data="add_required_group"
         ),
         InlineKeyboardButton(
-            "📋 All Required Groups",
+            "📋 List Groups",
             callback_data="list_required_groups"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "🗑 Remove Required Group",
+            "🗑 Remove Group",
             callback_data="remove_required_group"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "🔙 Back",
+            "🔙 Main Menu",
             callback_data="admin_home"
         )
     )
@@ -184,7 +194,7 @@ def required_group_keyboard():
 
 
 # ==========================================
-# SOURCE GROUP KEYBOARD
+# SOURCE GROUPS
 # ==========================================
 
 def source_group_keyboard():
@@ -197,19 +207,15 @@ def source_group_keyboard():
             callback_data="add_source_group"
         ),
         InlineKeyboardButton(
-            "📋 All Source Groups",
+            "📋 List Source Groups",
             callback_data="list_source_groups"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "🔍 Member Tracking",
-            callback_data="source_member_tracking"
-        ),
-        InlineKeyboardButton(
-            "📊 Group Statistics",
-            callback_data="source_statistics"
+            "📊 Tracking Statistics",
+            callback_data="source_group_stats"
         )
     )
 
@@ -222,7 +228,7 @@ def source_group_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "🔙 Back",
+            "🔙 Main Menu",
             callback_data="admin_home"
         )
     )
@@ -231,7 +237,7 @@ def source_group_keyboard():
 
 
 # ==========================================
-# USER MANAGEMENT KEYBOARD
+# USER MANAGEMENT
 # ==========================================
 
 def user_management_keyboard():
@@ -240,25 +246,18 @@ def user_management_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "👥 Total Users",
-            callback_data="total_users"
-        ),
-        InlineKeyboardButton(
-            "✅ Verified Users",
-            callback_data="verified_users"
-        )
-    )
-
-    markup.add(
-        InlineKeyboardButton(
             "🔍 Search User",
             callback_data="search_user"
+        ),
+        InlineKeyboardButton(
+            "📋 All Users",
+            callback_data="list_users"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "🔙 Back",
+            "🔙 Main Menu",
             callback_data="admin_home"
         )
     )
@@ -267,37 +266,27 @@ def user_management_keyboard():
 
 
 # ==========================================
-# RESTRICTED USERS KEYBOARD
+# RESTRICTED USERS
 # ==========================================
 
 def restricted_users_keyboard():
 
-    markup = InlineKeyboardMarkup(row_width=1)
+    markup = InlineKeyboardMarkup(row_width=2)
 
     markup.add(
         InlineKeyboardButton(
-            "📋 View Restricted Users",
+            "📋 Restricted List",
             callback_data="list_restricted_users"
-        )
-    )
-
-    markup.add(
+        ),
         InlineKeyboardButton(
-            "🔍 Search Restricted User",
+            "🔍 Search User",
             callback_data="search_restricted_user"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "🔓 Manual Unrestrict",
-            callback_data="manual_unrestrict"
-        )
-    )
-
-    markup.add(
-        InlineKeyboardButton(
-            "🔙 Back",
+            "🔙 Main Menu",
             callback_data="admin_home"
         )
     )
@@ -306,7 +295,7 @@ def restricted_users_keyboard():
 
 
 # ==========================================
-# BACKUP KEYBOARD
+# BACKUP
 # ==========================================
 
 def backup_keyboard():
@@ -315,14 +304,14 @@ def backup_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "💾 Generate Database Backup",
-            callback_data="generate_backup"
+            "💾 Create Backup Now",
+            callback_data="create_backup"
         )
     )
 
     markup.add(
         InlineKeyboardButton(
-            "🔙 Back",
+            "🔙 Main Menu",
             callback_data="admin_home"
         )
     )
@@ -331,7 +320,7 @@ def backup_keyboard():
 
 
 # ==========================================
-# RECOVERY KEYBOARD
+# RECOVERY
 # ==========================================
 
 def recovery_keyboard():
@@ -347,7 +336,7 @@ def recovery_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "🔙 Back",
+            "🔙 Main Menu",
             callback_data="admin_home"
         )
     )
@@ -359,24 +348,22 @@ def recovery_keyboard():
 # CONFIRMATION KEYBOARD
 # ==========================================
 
-def confirmation_keyboard(action):
+def confirmation_keyboard(
+    confirm_callback,
+    cancel_callback
+):
 
     markup = InlineKeyboardMarkup(row_width=2)
 
     markup.add(
         InlineKeyboardButton(
             "✅ Confirm",
-            callback_data=f"confirm_{action}"
+            callback_data=confirm_callback
         ),
         InlineKeyboardButton(
             "❌ Cancel",
-            callback_data="cancel_action"
+            callback_data=cancel_callback
         )
     )
 
     return markup
-
-
-# ==========================================
-# END ADMIN KEYBOARDS
-# ==========================================
