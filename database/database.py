@@ -31,6 +31,10 @@ def get_connection():
     return conn
 
 
+def current_time():
+    return datetime.now().isoformat()
+
+
 # ==========================================
 # DATABASE INITIALIZATION
 # ==========================================
@@ -38,16 +42,11 @@ def get_connection():
 def init_database():
 
     conn = get_connection()
-
     cursor = conn.cursor()
 
-    # --------------------------------------
-    # TARGET GROUPS
-    # --------------------------------------
-
+    # TARGET GROUPS AND CHANNELS
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS target_groups (
-
             group_id INTEGER PRIMARY KEY,
             group_name TEXT,
             username TEXT,
@@ -57,13 +56,24 @@ def init_database():
         )
     """)
 
-    # --------------------------------------
-    # REQUIRED CHANNELS
-    # --------------------------------------
+    # SAFE MIGRATION: ADD CHAT TYPE
+    columns = [
+        row["name"]
+        for row in cursor.execute(
+            "PRAGMA table_info(target_groups)"
+        ).fetchall()
+    ]
 
+    if "chat_type" not in columns:
+
+        cursor.execute("""
+            ALTER TABLE target_groups
+            ADD COLUMN chat_type TEXT DEFAULT 'supergroup'
+        """)
+
+    # REQUIRED CHANNELS
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS required_channels (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             target_group_id INTEGER,
             channel_id INTEGER,
@@ -79,13 +89,9 @@ def init_database():
         )
     """)
 
-    # --------------------------------------
     # REQUIRED GROUPS
-    # --------------------------------------
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS required_groups (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             target_group_id INTEGER,
             required_group_id INTEGER,
@@ -101,13 +107,9 @@ def init_database():
         )
     """)
 
-    # --------------------------------------
     # SOURCE GROUPS
-    # --------------------------------------
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS source_groups (
-
             group_id INTEGER PRIMARY KEY,
             group_name TEXT,
             username TEXT,
@@ -122,13 +124,9 @@ def init_database():
         )
     """)
 
-    # --------------------------------------
     # USERS
-    # --------------------------------------
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
-
             user_id INTEGER PRIMARY KEY,
             first_name TEXT,
             username TEXT,
@@ -138,13 +136,9 @@ def init_database():
         )
     """)
 
-    # --------------------------------------
     # USER GROUP STATUS
-    # --------------------------------------
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS user_group_status (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
             target_group_id INTEGER,
@@ -165,13 +159,9 @@ def init_database():
         )
     """)
 
-    # --------------------------------------
     # VERIFICATION HISTORY
-    # --------------------------------------
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS verification_history (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
             target_group_id INTEGER,
@@ -180,13 +170,9 @@ def init_database():
         )
     """)
 
-    # --------------------------------------
     # BACKUP RECORDS
-    # --------------------------------------
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS backup_records (
-
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             file_name TEXT,
             file_path TEXT,
@@ -197,10 +183,7 @@ def init_database():
         )
     """)
 
-    # --------------------------------------
     # INDEXES
-    # --------------------------------------
-
     cursor.execute("""
         CREATE INDEX IF NOT EXISTS idx_user_group
         ON user_group_status(user_id, target_group_id)
@@ -211,8 +194,17 @@ def init_database():
         ON verification_history(user_id)
     """)
 
-    conn.commit()
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_users_bot
+        ON users(is_bot)
+    """)
 
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_target_type
+        ON target_groups(chat_type)
+    """)
+
+    conn.commit()
     conn.close()
 
 
@@ -220,11 +212,15 @@ def init_database():
 # USER MANAGEMENT
 # ==========================================
 
-def save_user(user_id, first_name=None, username=None, is_bot=False):
+def save_user(
+    user_id,
+    first_name=None,
+    username=None,
+    is_bot=False
+):
 
     conn = get_connection()
-
-    now = datetime.now().isoformat()
+    now = current_time()
 
     conn.execute("""
         INSERT INTO users (
@@ -256,34 +252,116 @@ def save_user(user_id, first_name=None, username=None, is_bot=False):
     conn.close()
 
 
+def get_broadcast_users():
+
+    conn = get_connection()
+
+    rows = conn.execute("""
+        SELECT DISTINCT user_id
+        FROM users
+        WHERE is_bot = 0
+        ORDER BY user_id
+    """).fetchall()
+
+    conn.close()
+
+    return [row["user_id"] for row in rows]
+
+
+def get_total_users():
+
+    conn = get_connection()
+
+    count = conn.execute("""
+        SELECT COUNT(*)
+        FROM users
+        WHERE is_bot = 0
+    """).fetchone()[0]
+
+    conn.close()
+
+    return count
+
+
 # ==========================================
-# TARGET GROUP MANAGEMENT
+# TARGET GROUP / CHANNEL MANAGEMENT
 # ==========================================
 
-def add_target_group(group_id, group_name, username=None, added_by=None):
+def add_target_chat(
+    chat_id,
+    chat_name,
+    username=None,
+    added_by=None,
+    chat_type="supergroup"
+):
+
+    if chat_type not in ("group", "supergroup", "channel"):
+        raise ValueError("Invalid target chat type.")
 
     conn = get_connection()
 
     conn.execute("""
-        INSERT OR REPLACE INTO target_groups (
+        INSERT INTO target_groups (
             group_id,
             group_name,
             username,
             added_by,
             status,
-            created_at
+            created_at,
+            chat_type
         )
-        VALUES (?, ?, ?, ?, 'active', ?)
+        VALUES (?, ?, ?, ?, 'active', ?, ?)
+
+        ON CONFLICT(group_id)
+        DO UPDATE SET
+            group_name = excluded.group_name,
+            username = excluded.username,
+            added_by = excluded.added_by,
+            status = 'active',
+            chat_type = excluded.chat_type
     """, (
-        group_id,
-        group_name,
+        chat_id,
+        chat_name,
         username,
         added_by,
-        datetime.now().isoformat()
+        current_time(),
+        chat_type
     ))
 
     conn.commit()
     conn.close()
+
+
+def add_target_group(
+    group_id,
+    group_name,
+    username=None,
+    added_by=None
+):
+
+    add_target_chat(
+        group_id,
+        group_name,
+        username,
+        added_by,
+        "supergroup"
+    )
+
+
+def get_target_chats():
+
+    conn = get_connection()
+
+    rows = conn.execute("""
+        SELECT *
+        FROM target_groups
+        WHERE status = 'active'
+        ORDER BY created_at DESC
+    """).fetchall()
+
+    conn.close()
+
+    return rows
 
 
 def get_target_groups():
@@ -291,13 +369,48 @@ def get_target_groups():
     conn = get_connection()
 
     rows = conn.execute("""
-        SELECT * FROM target_groups
+        SELECT *
+        FROM target_groups
+        WHERE chat_type IN ('group', 'supergroup')
+        AND status = 'active'
         ORDER BY created_at DESC
     """).fetchall()
 
     conn.close()
 
     return rows
+
+
+def get_target_channels():
+
+    conn = get_connection()
+
+    rows = conn.execute("""
+        SELECT *
+        FROM target_groups
+        WHERE chat_type = 'channel'
+        AND status = 'active'
+        ORDER BY created_at DESC
+    """).fetchall()
+
+    conn.close()
+
+    return rows
+
+
+def get_target_chat(chat_id):
+
+    conn = get_connection()
+
+    row = conn.execute("""
+        SELECT *
+        FROM target_groups
+        WHERE group_id = ?
+    """, (chat_id,)).fetchone()
+
+    conn.close()
+
+    return row
 
 
 def remove_target_group(group_id):
@@ -311,6 +424,10 @@ def remove_target_group(group_id):
 
     conn.commit()
     conn.close()
+
+
+def remove_target_chat(chat_id):
+    remove_target_group(chat_id)
 
 
 # ==========================================
@@ -327,7 +444,7 @@ def add_required_channel(
     conn = get_connection()
 
     conn.execute("""
-        INSERT OR IGNORE INTO required_channels (
+        INSERT INTO required_channels (
             target_group_id,
             channel_id,
             channel_name,
@@ -335,12 +452,17 @@ def add_required_channel(
             created_at
         )
         VALUES (?, ?, ?, ?, ?)
+
+        ON CONFLICT(target_group_id, channel_id)
+        DO UPDATE SET
+            channel_name = excluded.channel_name,
+            invite_link = excluded.invite_link
     """, (
         target_group_id,
         channel_id,
         channel_name,
         invite_link,
-        datetime.now().isoformat()
+        current_time()
     ))
 
     conn.commit()
@@ -352,7 +474,8 @@ def get_required_channels(target_group_id):
     conn = get_connection()
 
     rows = conn.execute("""
-        SELECT * FROM required_channels
+        SELECT *
+        FROM required_channels
         WHERE target_group_id = ?
     """, (target_group_id,)).fetchall()
 
@@ -389,7 +512,7 @@ def add_required_group(
     conn = get_connection()
 
     conn.execute("""
-        INSERT OR IGNORE INTO required_groups (
+        INSERT INTO required_groups (
             target_group_id,
             required_group_id,
             group_name,
@@ -397,12 +520,17 @@ def add_required_group(
             created_at
         )
         VALUES (?, ?, ?, ?, ?)
+
+        ON CONFLICT(target_group_id, required_group_id)
+        DO UPDATE SET
+            group_name = excluded.group_name,
+            invite_link = excluded.invite_link
     """, (
         target_group_id,
         required_group_id,
         group_name,
         invite_link,
-        datetime.now().isoformat()
+        current_time()
     ))
 
     conn.commit()
@@ -414,7 +542,8 @@ def get_required_groups(target_group_id):
     conn = get_connection()
 
     rows = conn.execute("""
-        SELECT * FROM required_groups
+        SELECT *
+        FROM required_groups
         WHERE target_group_id = ?
     """, (target_group_id,)).fetchall()
 
@@ -452,7 +581,7 @@ def add_source_group(
     conn = get_connection()
 
     conn.execute("""
-        INSERT OR REPLACE INTO source_groups (
+        INSERT INTO source_groups (
             group_id,
             group_name,
             username,
@@ -462,13 +591,21 @@ def add_source_group(
             created_at
         )
         VALUES (?, ?, ?, ?, ?, 'active', ?)
+
+        ON CONFLICT(group_id)
+        DO UPDATE SET
+            group_name = excluded.group_name,
+            username = excluded.username,
+            added_by = excluded.added_by,
+            target_group_id = excluded.target_group_id,
+            status = 'active'
     """, (
         group_id,
         group_name,
         username,
         added_by,
         target_group_id,
-        datetime.now().isoformat()
+        current_time()
     ))
 
     conn.commit()
@@ -480,7 +617,8 @@ def get_source_groups():
     conn = get_connection()
 
     rows = conn.execute("""
-        SELECT * FROM source_groups
+        SELECT *
+        FROM source_groups
         ORDER BY created_at DESC
     """).fetchall()
 
@@ -514,8 +652,7 @@ def update_user_status(
 ):
 
     conn = get_connection()
-
-    now = datetime.now().isoformat()
+    now = current_time()
 
     verified_at = (
         now if verification_status == "verified"
@@ -576,7 +713,7 @@ def save_verification_history(
         user_id,
         target_group_id,
         status,
-        datetime.now().isoformat()
+        current_time()
     ))
 
     conn.commit()
@@ -593,23 +730,46 @@ def get_database_statistics():
 
     stats = {}
 
-    tables = [
-        "target_groups",
-        "required_channels",
-        "required_groups",
-        "source_groups",
-        "users",
-        "verification_history",
-        "backup_records"
-    ]
+    stats["target_groups"] = conn.execute("""
+        SELECT COUNT(*)
+        FROM target_groups
+        WHERE chat_type IN ('group', 'supergroup')
+        AND status = 'active'
+    """).fetchone()[0]
 
-    for table in tables:
+    stats["target_channels"] = conn.execute("""
+        SELECT COUNT(*)
+        FROM target_groups
+        WHERE chat_type = 'channel'
+        AND status = 'active'
+    """).fetchone()[0]
 
-        result = conn.execute(
-            f"SELECT COUNT(*) FROM {table}"
-        ).fetchone()
+    stats["required_channels"] = conn.execute("""
+        SELECT COUNT(*)
+        FROM required_channels
+    """).fetchone()[0]
 
-        stats[table] = result[0]
+    stats["required_groups"] = conn.execute("""
+        SELECT COUNT(*)
+        FROM required_groups
+    """).fetchone()[0]
+
+    stats["source_groups"] = conn.execute("""
+        SELECT COUNT(*)
+        FROM source_groups
+    """).fetchone()[0]
+
+    stats["users"] = conn.execute("""
+        SELECT COUNT(*)
+        FROM users
+        WHERE is_bot = 0
+    """).fetchone()[0]
+
+    stats["verified_users"] = conn.execute("""
+        SELECT COUNT(DISTINCT user_id)
+        FROM user_group_status
+        WHERE verification_status = 'verified'
+    """).fetchone()[0]
 
     stats["restricted_users"] = conn.execute("""
         SELECT COUNT(*)
@@ -617,10 +777,14 @@ def get_database_statistics():
         WHERE restriction_status = 'restricted'
     """).fetchone()[0]
 
-    stats["verified_users"] = conn.execute("""
+    stats["verification_history"] = conn.execute("""
         SELECT COUNT(*)
-        FROM user_group_status
-        WHERE verification_status = 'verified'
+        FROM verification_history
+    """).fetchone()[0]
+
+    stats["backup_records"] = conn.execute("""
+        SELECT COUNT(*)
+        FROM backup_records
     """).fetchone()[0]
 
     conn.close()
