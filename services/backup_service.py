@@ -1,0 +1,110 @@
+# ==========================================
+# DATABASE BACKUP SERVICE
+# ==========================================
+
+import os
+import sqlite3
+import logging
+
+from datetime import datetime
+
+import pytz
+
+from configuration import (
+    DATABASE_FILE,
+    BACKUP_DIR,
+    BACKUP_TIMEZONE
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+def create_backup(backup_type="manual"):
+
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+
+    if not os.path.exists(DATABASE_FILE):
+        raise FileNotFoundError("Database file not found.")
+
+    timezone = pytz.timezone(BACKUP_TIMEZONE)
+
+    timestamp = datetime.now(timezone).strftime(
+        "%Y%m%d_%H%M%S"
+    )
+
+    file_name = f"forcejoin_{backup_type}_{timestamp}.db"
+
+    backup_path = os.path.join(
+        BACKUP_DIR,
+        file_name
+    )
+
+    source_conn = None
+    backup_conn = None
+
+    try:
+        source_conn = sqlite3.connect(DATABASE_FILE)
+        backup_conn = sqlite3.connect(backup_path)
+
+        source_conn.backup(backup_conn)
+
+        backup_conn.commit()
+
+        backup_conn.close()
+        backup_conn = None
+
+        source_conn.close()
+        source_conn = None
+
+        file_size = os.path.getsize(backup_path)
+
+        # Save backup record in main database
+        conn = sqlite3.connect(DATABASE_FILE)
+
+        try:
+            conn.execute("""
+                INSERT INTO backup_records (
+                    file_name,
+                    file_path,
+                    backup_type,
+                    file_size,
+                    status,
+                    created_at
+                )
+                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """, (
+                file_name,
+                backup_path,
+                backup_type,
+                file_size,
+                "success"
+            ))
+
+            conn.commit()
+
+        finally:
+            conn.close()
+
+        logger.info("Database backup created: %s", backup_path)
+
+        return {
+            "file_name": file_name,
+            "file_path": backup_path,
+            "file_size": file_size,
+            "status": "success"
+        }
+
+    except Exception:
+
+        if backup_conn:
+            backup_conn.close()
+
+        if source_conn:
+            source_conn.close()
+
+        if os.path.exists(backup_path):
+            os.remove(backup_path)
+
+        logger.exception("Database backup failed.")
+        raise
