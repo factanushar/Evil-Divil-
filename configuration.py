@@ -1,15 +1,19 @@
+import os
+
 # ==========================================
-# FORCE JOIN MANAGER BOT
+# FORCE JOIN MANAGER
 # MAIN CONFIGURATION
 # ==========================================
 
 # BOT DETAILS
-BOT_TOKEN = "9183475612:AAGFWt-MKS_D_B9BiX84oNP-zHqRF8wm58w"
-
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 BOT_NAME = "Force Join Manager"
 
-# MAIN ADMIN
-MAIN_ADMIN_ID = 6095020876, 7331380618
+# MAIN ADMINS
+MAIN_ADMIN_IDS = (6095020876, 7331380618)
+
+# Primary Admin (backup delivery etc.)
+MAIN_ADMIN_ID = MAIN_ADMIN_IDS[0]
 
 # DATABASE
 DATABASE_FILE = "database/forcejoin.db"
@@ -39,5 +43,10 @@ GROUPS_PER_PAGE = 10
 LOG_LEVEL = "INFO"
 
 # ==========================================
-# END CONFIGURATION
+# VALIDATION
 # ==========================================
+
+if not BOT_TOKEN:
+    raise ValueError(
+        "BOT_TOKEN is missing. Set it in hosting Environment Variables."
+    )
