@@ -23,9 +23,7 @@ def get_connection():
     )
 
     conn = sqlite3.connect(DATABASE_FILE)
-
     conn.row_factory = sqlite3.Row
-
     conn.execute("PRAGMA foreign_keys = ON")
 
     return conn
@@ -52,20 +50,20 @@ def init_database():
             username TEXT,
             added_by INTEGER,
             status TEXT DEFAULT 'active',
-            created_at TEXT
+            created_at TEXT,
+            chat_type TEXT DEFAULT 'supergroup'
         )
     """)
 
-    # SAFE MIGRATION: ADD CHAT TYPE
-    columns = [
+    # SAFE MIGRATION: TARGET CHAT TYPE
+    target_columns = [
         row["name"]
         for row in cursor.execute(
             "PRAGMA table_info(target_groups)"
         ).fetchall()
     ]
 
-    if "chat_type" not in columns:
-
+    if "chat_type" not in target_columns:
         cursor.execute("""
             ALTER TABLE target_groups
             ADD COLUMN chat_type TEXT DEFAULT 'supergroup'
@@ -131,10 +129,25 @@ def init_database():
             first_name TEXT,
             username TEXT,
             is_bot INTEGER DEFAULT 0,
+            private_chat_started INTEGER DEFAULT 0,
             created_at TEXT,
             updated_at TEXT
         )
     """)
+
+    # SAFE MIGRATION: PRIVATE CHAT TRACKING
+    user_columns = [
+        row["name"]
+        for row in cursor.execute(
+            "PRAGMA table_info(users)"
+        ).fetchall()
+    ]
+
+    if "private_chat_started" not in user_columns:
+        cursor.execute("""
+            ALTER TABLE users
+            ADD COLUMN private_chat_started INTEGER DEFAULT 0
+        """)
 
     # USER GROUP STATUS
     cursor.execute("""
@@ -200,6 +213,11 @@ def init_database():
     """)
 
     cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_users_private_started
+        ON users(private_chat_started)
+    """)
+
+    cursor.execute("""
         CREATE INDEX IF NOT EXISTS idx_target_type
         ON target_groups(chat_type)
     """)
@@ -216,7 +234,8 @@ def save_user(
     user_id,
     first_name=None,
     username=None,
-    is_bot=False
+    is_bot=False,
+    private_chat_started=False
 ):
 
     conn = get_connection()
@@ -228,28 +247,49 @@ def save_user(
             first_name,
             username,
             is_bot,
+            private_chat_started,
             created_at,
             updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
 
         ON CONFLICT(user_id)
         DO UPDATE SET
             first_name = excluded.first_name,
             username = excluded.username,
             is_bot = excluded.is_bot,
+            private_chat_started = MAX(
+                users.private_chat_started,
+                excluded.private_chat_started
+            ),
             updated_at = excluded.updated_at
     """, (
         user_id,
         first_name,
         username,
         int(is_bot),
+        int(private_chat_started),
         now,
         now
     ))
 
     conn.commit()
     conn.close()
+
+
+def get_user(user_id):
+
+    conn = get_connection()
+
+    row = conn.execute("""
+        SELECT *
+        FROM users
+        WHERE user_id = ?
+    """, (user_id,)).fetchone()
+
+    conn.close()
+
+    return row
 
 
 def get_broadcast_users():
@@ -260,6 +300,7 @@ def get_broadcast_users():
         SELECT DISTINCT user_id
         FROM users
         WHERE is_bot = 0
+        AND private_chat_started = 1
         ORDER BY user_id
     """).fetchall()
 
@@ -276,6 +317,22 @@ def get_total_users():
         SELECT COUNT(*)
         FROM users
         WHERE is_bot = 0
+    """).fetchone()[0]
+
+    conn.close()
+
+    return count
+
+
+def get_total_private_users():
+
+    conn = get_connection()
+
+    count = conn.execute("""
+        SELECT COUNT(*)
+        FROM users
+        WHERE is_bot = 0
+        AND private_chat_started = 1
     """).fetchone()[0]
 
     conn.close()
@@ -340,11 +397,11 @@ def add_target_group(
 ):
 
     add_target_chat(
-        group_id,
-        group_name,
-        username,
-        added_by,
-        "supergroup"
+        chat_id=group_id,
+        chat_name=group_name,
+        username=username,
+        added_by=added_by,
+        chat_type="supergroup"
     )
 
 
@@ -763,6 +820,13 @@ def get_database_statistics():
         SELECT COUNT(*)
         FROM users
         WHERE is_bot = 0
+    """).fetchone()[0]
+
+    stats["private_users"] = conn.execute("""
+        SELECT COUNT(*)
+        FROM users
+        WHERE is_bot = 0
+        AND private_chat_started = 1
     """).fetchone()[0]
 
     stats["verified_users"] = conn.execute("""
