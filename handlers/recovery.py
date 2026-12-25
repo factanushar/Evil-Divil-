@@ -15,6 +15,7 @@ from configuration import MAIN_ADMIN_IDS, DATABASE_FILE
 from services.recovery_service import restore_database
 
 logger = logging.getLogger(__name__)
+PENDING_UPLOADS = {}
 
 
 # ==========================================
@@ -46,6 +47,80 @@ def get_connection():
 # ==========================================
 
 def register_recovery_handlers(bot):
+
+    # Admin can upload a previously downloaded SQLite backup (.db/.sqlite).
+    @bot.message_handler(content_types=["document"], func=lambda m: m.chat.type == "private" and is_admin(m.from_user.id))
+    def receive_backup_upload(message):
+        document = message.document
+        filename = (document.file_name or "").strip()
+        if not filename.lower().endswith((".db", ".sqlite", ".sqlite3")):
+            bot.reply_to(message, "❌ Please upload a SQLite backup file (.db / .sqlite).")
+            return
+        if document.file_size and document.file_size > 20 * 1024 * 1024:
+            bot.reply_to(message, "❌ Backup file is larger than Telegram bot download limit (20 MB).")
+            return
+        try:
+            file_info = bot.get_file(document.file_id)
+            data = bot.download_file(file_info.file_path)
+            upload_dir = os.path.join(os.path.dirname(os.path.abspath(DATABASE_FILE)), "uploaded_backups")
+            os.makedirs(upload_dir, exist_ok=True)
+            safe_name = f"upload_{message.from_user.id}_{document.file_unique_id}.db"
+            upload_path = os.path.join(upload_dir, safe_name)
+            with open(upload_path, "wb") as output:
+                output.write(data)
+            from services.recovery_service import validate_backup
+            validate_backup(upload_path)
+            PENDING_UPLOADS[message.from_user.id] = {"path": upload_path, "name": filename}
+            markup = InlineKeyboardMarkup(row_width=2)
+            markup.add(
+                InlineKeyboardButton("✅ Confirm Restore", callback_data="confirm_uploaded_restore"),
+                InlineKeyboardButton("❌ Cancel", callback_data="cancel_uploaded_restore")
+            )
+            bot.reply_to(
+                message,
+                "📥 <b>BACKUP FILE VALIDATED</b>\n\n"
+                f"File: <code>{escape(filename)}</code>\n"
+                f"Size: {len(data) / (1024 * 1024):.2f} MB\n\n"
+                "Confirm to prepare restore. A safety backup will be created first; the bot must restart to apply it.",
+                reply_markup=markup, parse_mode="HTML"
+            )
+        except Exception as error:
+            logger.exception("Uploaded backup validation failed")
+            bot.reply_to(message, f"❌ Backup rejected: {escape(str(error)[:300])}", parse_mode="HTML")
+
+    @bot.callback_query_handler(func=lambda call: call.data in ("confirm_uploaded_restore", "cancel_uploaded_restore"))
+    def uploaded_restore_callback(call):
+        if not is_admin(call.from_user.id):
+            bot.answer_callback_query(call.id, "Access Denied!", show_alert=True)
+            return
+        pending = PENDING_UPLOADS.get(call.from_user.id)
+        if call.data == "cancel_uploaded_restore":
+            PENDING_UPLOADS.pop(call.from_user.id, None)
+            bot.answer_callback_query(call.id, "Cancelled")
+            bot.edit_message_text("❌ Uploaded backup restore cancelled.", call.message.chat.id, call.message.message_id)
+            return
+        if not pending:
+            bot.answer_callback_query(call.id, "No uploaded backup awaiting confirmation.", show_alert=True)
+            return
+        bot.answer_callback_query(call.id, "Preparing restore...")
+        try:
+            result = restore_database(pending["path"])
+            if result.get("status") != "pending":
+                raise RuntimeError("Restore was not prepared")
+            PENDING_UPLOADS.pop(call.from_user.id, None)
+            bot.edit_message_text(
+                "✅ <b>UPLOADED BACKUP RESTORE PREPARED</b>\n\n"
+                f"File: <code>{escape(pending['name'])}</code>\n"
+                "Safety backup created. Stop and restart the bot to apply the restore.",
+                call.message.chat.id, call.message.message_id, parse_mode="HTML"
+            )
+        except Exception as error:
+            logger.exception("Uploaded backup restore preparation failed")
+            bot.send_message(call.message.chat.id, f"❌ Restore failed: <code>{escape(str(error)[:300])}</code>", parse_mode="HTML")
+
+    # --------------------------------------
+    # SHOW AVAILABLE BACKUPS
+    # --------------------------------------
 
     # --------------------------------------
     # SHOW AVAILABLE BACKUPS
