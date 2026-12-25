@@ -8,7 +8,10 @@ import os
 
 from datetime import datetime
 
-from configuration import DATABASE_FILE
+from configuration import (
+    DATABASE_FILE,
+    AUTO_BACKUP_ENABLED
+)
 
 
 # ==========================================
@@ -22,7 +25,11 @@ def get_connection():
         exist_ok=True
     )
 
-    conn = sqlite3.connect(DATABASE_FILE)
+    conn = sqlite3.connect(
+        DATABASE_FILE,
+        timeout=30
+    )
+
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
 
@@ -42,7 +49,10 @@ def init_database():
     conn = get_connection()
     cursor = conn.cursor()
 
+    # ======================================
     # TARGET GROUPS AND CHANNELS
+    # ======================================
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS target_groups (
             group_id INTEGER PRIMARY KEY,
@@ -55,7 +65,6 @@ def init_database():
         )
     """)
 
-    # SAFE MIGRATION: TARGET CHAT TYPE
     target_columns = [
         row["name"]
         for row in cursor.execute(
@@ -64,12 +73,16 @@ def init_database():
     ]
 
     if "chat_type" not in target_columns:
+
         cursor.execute("""
             ALTER TABLE target_groups
             ADD COLUMN chat_type TEXT DEFAULT 'supergroup'
         """)
 
-    # REQUIRED CHANNELS
+    # ======================================
+    # REQUIRED CHANNELS (LEGACY TABLE)
+    # ======================================
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS required_channels (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,7 +100,10 @@ def init_database():
         )
     """)
 
-    # REQUIRED GROUPS
+    # ======================================
+    # REQUIRED GROUPS (LEGACY TABLE)
+    # ======================================
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS required_groups (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,7 +121,10 @@ def init_database():
         )
     """)
 
+    # ======================================
     # SOURCE GROUPS
+    # ======================================
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS source_groups (
             group_id INTEGER PRIMARY KEY,
@@ -122,7 +141,10 @@ def init_database():
         )
     """)
 
+    # ======================================
     # USERS
+    # ======================================
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
@@ -135,7 +157,6 @@ def init_database():
         )
     """)
 
-    # SAFE MIGRATION: PRIVATE CHAT TRACKING
     user_columns = [
         row["name"]
         for row in cursor.execute(
@@ -144,12 +165,16 @@ def init_database():
     ]
 
     if "private_chat_started" not in user_columns:
+
         cursor.execute("""
             ALTER TABLE users
             ADD COLUMN private_chat_started INTEGER DEFAULT 0
         """)
 
+    # ======================================
     # USER GROUP STATUS
+    # ======================================
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS user_group_status (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -172,7 +197,10 @@ def init_database():
         )
     """)
 
+    # ======================================
     # VERIFICATION HISTORY
+    # ======================================
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS verification_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -183,7 +211,10 @@ def init_database():
         )
     """)
 
+    # ======================================
     # BACKUP RECORDS
+    # ======================================
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS backup_records (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -196,7 +227,38 @@ def init_database():
         )
     """)
 
+    # ======================================
+    # APPLICATION SETTINGS
+    # ======================================
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS app_settings (
+            setting_key TEXT PRIMARY KEY,
+            setting_value TEXT NOT NULL,
+            updated_at TEXT
+        )
+    """)
+
+    # Default automatic backup setting.
+    # INSERT OR IGNORE preserves the existing admin setting.
+
+    cursor.execute("""
+        INSERT OR IGNORE INTO app_settings (
+            setting_key,
+            setting_value,
+            updated_at
+        )
+        VALUES (?, ?, ?)
+    """, (
+        "auto_backup_enabled",
+        "1" if AUTO_BACKUP_ENABLED else "0",
+        current_time()
+    ))
+
+    # ======================================
     # INDEXES
+    # ======================================
+
     cursor.execute("""
         CREATE INDEX IF NOT EXISTS idx_user_group
         ON user_group_status(user_id, target_group_id)
@@ -484,11 +546,13 @@ def remove_target_group(group_id):
 
 
 def remove_target_chat(chat_id):
+
     remove_target_group(chat_id)
 
 
 # ==========================================
 # REQUIRED CHANNEL MANAGEMENT
+# LEGACY FUNCTIONS - PRESERVED
 # ==========================================
 
 def add_required_channel(
@@ -557,6 +621,7 @@ def remove_required_channel(channel_id, target_group_id):
 
 # ==========================================
 # REQUIRED GROUP MANAGEMENT
+# LEGACY FUNCTIONS - PRESERVED
 # ==========================================
 
 def add_required_group(
@@ -854,6 +919,64 @@ def get_database_statistics():
     conn.close()
 
     return stats
+
+
+# ==========================================
+# APPLICATION SETTINGS
+# ==========================================
+
+def get_setting(setting_key, default=None):
+
+    conn = get_connection()
+
+    row = conn.execute("""
+        SELECT setting_value
+        FROM app_settings
+        WHERE setting_key = ?
+    """, (setting_key,)).fetchone()
+
+    conn.close()
+
+    if row is None:
+        return default
+
+    return row["setting_value"]
+
+
+def set_setting(setting_key, setting_value):
+
+    conn = get_connection()
+
+    conn.execute("""
+        INSERT INTO app_settings (
+            setting_key,
+            setting_value,
+            updated_at
+        )
+        VALUES (?, ?, ?)
+
+        ON CONFLICT(setting_key)
+        DO UPDATE SET
+            setting_value = excluded.setting_value,
+            updated_at = excluded.updated_at
+    """, (
+        setting_key,
+        str(setting_value),
+        current_time()
+    ))
+
+    conn.commit()
+    conn.close()
+
+
+def is_auto_backup_enabled():
+
+    value = get_setting(
+        "auto_backup_enabled",
+        "1" if AUTO_BACKUP_ENABLED else "0"
+    )
+
+    return value == "1"
 
 
 # ==========================================
