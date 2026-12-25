@@ -1,30 +1,32 @@
 # ==========================================
 # FORCE JOIN MANAGER
-# MANUAL DATABASE BACKUP
+# BACKUP HANDLERS
 # ==========================================
 
 import os
 import logging
 
-from configuration import MAIN_ADMIN_IDS
+from configuration import (
+    MAIN_ADMIN_IDS,
+    AUTO_BACKUP_ENABLED,
+    BACKUP_TIME,
+    BACKUP_TIMEZONE
+)
+
 from services.backup_service import create_backup
 
 logger = logging.getLogger(__name__)
 
 
-# ==========================================
-# ADMIN CHECK
-# ==========================================
-
 def is_admin(user_id):
     return user_id in MAIN_ADMIN_IDS
 
 
-# ==========================================
-# REGISTER BACKUP HANDLERS
-# ==========================================
-
 def register_backup_handlers(bot):
+
+    # ======================================
+    # MANUAL BACKUP
+    # ======================================
 
     @bot.callback_query_handler(
         func=lambda call: call.data == "create_backup"
@@ -52,7 +54,6 @@ def register_backup_handlers(bot):
         )
 
         try:
-
             backup = create_backup(
                 backup_type="manual"
             )
@@ -68,7 +69,6 @@ def register_backup_handlers(bot):
             size_mb = file_size / (1024 * 1024)
 
             with open(file_path, "rb") as backup_file:
-
                 bot.send_document(
                     chat_id=call.message.chat.id,
                     document=backup_file,
@@ -89,7 +89,6 @@ def register_backup_handlers(bot):
             )
 
         except Exception:
-
             logger.exception("Manual backup failed.")
 
             bot.edit_message_text(
@@ -100,3 +99,43 @@ def register_backup_handlers(bot):
                 status_message.message_id,
                 parse_mode="HTML"
             )
+
+    # ======================================
+    # AUTOMATIC BACKUP SETTINGS
+    # ======================================
+
+    @bot.callback_query_handler(
+        func=lambda call: call.data == "auto_backup_settings"
+    )
+    def automatic_backup_settings(call):
+
+        if not is_admin(call.from_user.id):
+            bot.answer_callback_query(
+                call.id,
+                "⛔ Access Denied!",
+                show_alert=True
+            )
+            return
+
+        bot.answer_callback_query(call.id)
+
+        status = (
+            "🟢 ENABLED"
+            if AUTO_BACKUP_ENABLED
+            else "🔴 DISABLED"
+        )
+
+        text = (
+            "⚙️ <b>AUTOMATIC BACKUP SETTINGS</b>\n\n"
+            f"📌 Status: <b>{status}</b>\n"
+            f"🕛 Backup Time: <b>{BACKUP_TIME}</b>\n"
+            f"🌍 Timezone: <code>{BACKUP_TIMEZONE}</code>\n"
+            "📅 Frequency: <b>Daily</b>\n\n"
+            "ℹ️ Automatic backup configuration."
+        )
+
+        bot.send_message(
+            call.message.chat.id,
+            text,
+            parse_mode="HTML"
+        )
