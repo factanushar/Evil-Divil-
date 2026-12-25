@@ -282,8 +282,24 @@ def source_verification_link(bot, source_group_id):
     username = bot.get_me().username
     return f"https://t.me/{username}?start=verify_{source_group_id}"
 
+def has_started_private_chat(user_id):
+    """True only when the user has previously opened the bot in private."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT private_chat_started FROM users WHERE user_id=?",
+            (user_id,)
+        ).fetchone()
+        return bool(row and row["private_chat_started"])
+    except sqlite3.Error:
+        logger.exception("Could not check private-start status for user %s", user_id)
+        return False
+    finally:
+        conn.close()
+
+
 def restrict_source_user(bot, source_group_id, user):
-    """Restrict an unverified sender in the source group and show instructions."""
+    """Restrict an unverified sender, warn in-group, and DM users who started the bot."""
     channels = get_compulsory_channels()
     if not channels:
         return
@@ -311,6 +327,14 @@ def restrict_source_user(bot, source_group_id, user):
     except Exception:
         logger.exception("Could not restrict unverified source-group member")
         return
+
+    # Users who have already started the bot can receive a private notification.
+    # Telegram does not allow the bot to initiate a DM before the user starts it.
+    if has_started_private_chat(user.id):
+        try:
+            send_verification_message(bot, user.id, user.id)
+        except Exception:
+            logger.exception("Could not DM verification notice to user %s", user.id)
 
     link = source_verification_link(bot, source_group_id)
     markup = InlineKeyboardMarkup(row_width=1)
