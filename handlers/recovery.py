@@ -59,7 +59,7 @@ def register_recovery_handlers(bot):
         if not is_admin(call.from_user.id):
             bot.answer_callback_query(
                 call.id,
-                "⛔ Access Denied!",
+                "Access Denied!",
                 show_alert=True
             )
             return
@@ -144,7 +144,7 @@ def register_recovery_handlers(bot):
         if not is_admin(call.from_user.id):
             bot.answer_callback_query(
                 call.id,
-                "⛔ Access Denied!",
+                "Access Denied!",
                 show_alert=True
             )
             return
@@ -198,9 +198,9 @@ def register_recovery_handlers(bot):
                 f"📁 File: <code>{escape(backup['file_name'])}</code>\n"
                 f"💾 Size: {size_mb:.2f} MB\n"
                 f"📅 Created: {escape(str(backup['created_at']))}\n\n"
-                "⚠️ Current database will be replaced.\n"
-                "A safety backup will be created first.\n\n"
-                "<b>Are you sure?</b>",
+                "A safety backup will be created first.\n"
+                "The selected backup will be applied on the next startup.\n\n"
+                "<b>Continue?</b>",
                 reply_markup=markup,
                 parse_mode="HTML"
             )
@@ -227,7 +227,7 @@ def register_recovery_handlers(bot):
         if not is_admin(call.from_user.id):
             bot.answer_callback_query(
                 call.id,
-                "⛔ Access Denied!",
+                "Access Denied!",
                 show_alert=True
             )
             return
@@ -256,19 +256,19 @@ def register_recovery_handlers(bot):
         if not is_admin(call.from_user.id):
             bot.answer_callback_query(
                 call.id,
-                "⛔ Access Denied!",
+                "Access Denied!",
                 show_alert=True
             )
             return
 
         bot.answer_callback_query(
             call.id,
-            "Restoring database..."
+            "Preparing database restore..."
         )
 
         status_message = bot.send_message(
             call.message.chat.id,
-            "⏳ <b>DATABASE RESTORATION IN PROGRESS</b>\n\n"
+            "⏳ <b>PREPARING DATABASE RESTORE</b>\n\n"
             "Please wait...",
             parse_mode="HTML"
         )
@@ -302,29 +302,42 @@ def register_recovery_handlers(bot):
 
             result = restore_database(backup_path)
 
+            if result.get("status") != "pending":
+                raise RuntimeError(
+                    "Restore was not prepared successfully."
+                )
+
             safety_backup = escape(
                 str(result.get("safety_backup", "Created"))
             )
 
             bot.edit_message_text(
-                "✅ <b>DATABASE RESTORED SUCCESSFULLY</b>\n\n"
-                f"📁 Restored: <code>{escape(backup['file_name'])}</code>\n"
-                f"🛡 Safety Backup: <code>{safety_backup}</code>\n\n"
-                "⚠️ Restart the bot process so all database "
-                "connections use the restored data.",
+                "✅ <b>DATABASE RESTORE PREPARED</b>\n\n"
+                f"📁 Selected Backup: "
+                f"<code>{escape(backup['file_name'])}</code>\n"
+                f"🛡 Safety Backup: "
+                f"<code>{safety_backup}</code>\n\n"
+                "⚠️ <b>FINAL STEP REQUIRED</b>\n\n"
+                "1. Stop the bot process completely.\n"
+                "2. Start the bot again.\n"
+                "3. Pending restore will be applied during startup.\n\n"
+                "Do not delete the pending restore files.",
                 status_message.chat.id,
                 status_message.message_id,
                 parse_mode="HTML"
             )
 
-            logger.info("Database recovery completed.")
+            logger.info(
+                "Database restore prepared by admin %s.",
+                call.from_user.id
+            )
 
         except Exception as error:
 
-            logger.exception("Database restoration failed.")
+            logger.exception("Database restoration preparation failed.")
 
             bot.edit_message_text(
-                "❌ <b>DATABASE RESTORE FAILED</b>\n\n"
+                "❌ <b>DATABASE RESTORE PREPARATION FAILED</b>\n\n"
                 "Please check bot logs.\n\n"
                 f"<code>{escape(str(error)[:400])}</code>",
                 status_message.chat.id,
