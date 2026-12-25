@@ -26,47 +26,49 @@ PENDING_RESTORE_FILE = (
 # ==========================================
 
 def validate_backup(backup_path):
+    """Validate a SQLite backup without modifying the supplied file.
 
+    Older backups may not contain newer optional tables; init_database()
+    recreates those after the restored database is applied.
+    """
     if not os.path.isfile(backup_path):
         raise FileNotFoundError("Backup file not found.")
+    if os.path.getsize(backup_path) < 100:
+        raise ValueError("The uploaded file is empty or too small to be a database.")
 
-    conn = sqlite3.connect(backup_path, timeout=30)
-
+    conn = sqlite3.connect(f"file:{os.path.abspath(backup_path)}?mode=ro", uri=True, timeout=30)
     try:
-        result = conn.execute(
-            "PRAGMA integrity_check"
-        ).fetchone()
-
+        result = conn.execute("PRAGMA integrity_check").fetchone()
         if not result or result[0] != "ok":
-            raise ValueError("Database integrity check failed.")
+            raise ValueError("SQLite integrity check failed.")
 
-        tables = conn.execute("""
-            SELECT name
-            FROM sqlite_master
-            WHERE type = 'table'
-        """).fetchall()
-
-        table_names = {row[0] for row in tables}
-
-        required_tables = {
-            "target_groups",
-            "source_groups",
-            "users",
-            "user_group_status",
-            "verification_history",
-            "backup_records"
+        tables = {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
         }
-
-        missing = required_tables - table_names
-
+        # These core tables are necessary for this bot to use the database.
+        required_tables = {"target_groups", "source_groups", "users"}
+        missing = required_tables - tables
         if missing:
-            raise ValueError(
-                "Missing tables: " + ", ".join(sorted(missing))
-            )
+            raise ValueError("Not a compatible Force Join Manager backup. Missing: " + ", ".join(sorted(missing)))
 
+        required_columns = {
+            "target_groups": {"group_id"},
+            "source_groups": {"group_id"},
+            "users": {"user_id", "is_bot", "private_chat_started"},
+        }
+        for table, expected in required_columns.items():
+            actual = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            missing_columns = expected - actual
+            if missing_columns:
+                raise ValueError(
+                    f"Invalid {table} table; missing columns: " + ", ".join(sorted(missing_columns))
+                )
+    except sqlite3.DatabaseError as error:
+        raise ValueError(f"Invalid SQLite database: {error}") from error
     finally:
         conn.close()
-
     return True
 
 
