@@ -12,13 +12,10 @@ from configuration import MAIN_ADMIN_IDS
 from keyboards.admin_keyboard import (
     admin_main_keyboard,
     target_group_keyboard,
-    channel_keyboard,
-    required_group_keyboard,
     source_group_keyboard,
     user_management_keyboard,
     restricted_users_keyboard,
-    backup_keyboard,
-    recovery_keyboard
+    backup_keyboard
 )
 
 from database.database import get_database_statistics
@@ -71,17 +68,10 @@ def register_admin_handlers(bot):
     def admin_command(message):
 
         if not is_admin(message.from_user.id):
-
-            bot.reply_to(
-                message,
-                "⛔ You are not authorized."
-            )
+            bot.reply_to(message, "⛔ You are not authorized.")
             return
 
-        show_admin_panel(
-            bot,
-            message.chat.id
-        )
+        show_admin_panel(bot, message.chat.id)
 
     # --------------------------------------
     # ADMIN CALLBACKS
@@ -93,7 +83,6 @@ def register_admin_handlers(bot):
     def admin_callbacks(call):
 
         if not is_admin(call.from_user.id):
-
             bot.answer_callback_query(
                 call.id,
                 "⛔ Access Denied!",
@@ -119,39 +108,15 @@ def register_admin_handlers(bot):
                     parse_mode="HTML"
                 )
 
-            # TARGET GROUPS AND CHANNELS
+            # TARGET MANAGEMENT
             elif data == "admin_target_groups":
 
                 bot.edit_message_text(
-                    "🎯 <b>TARGET GROUPS & CHANNELS</b>\n\n"
+                    "🎯 <b>TARGET MANAGEMENT</b>\n\n"
                     "Manage your target groups and channels:",
                     call.message.chat.id,
                     call.message.message_id,
                     reply_markup=target_group_keyboard(),
-                    parse_mode="HTML"
-                )
-
-            # REQUIRED CHANNELS
-            elif data == "admin_channels":
-
-                bot.edit_message_text(
-                    "📢 <b>REQUIRED CHANNEL MANAGEMENT</b>\n\n"
-                    "Manage required channels for target groups:",
-                    call.message.chat.id,
-                    call.message.message_id,
-                    reply_markup=channel_keyboard(),
-                    parse_mode="HTML"
-                )
-
-            # REQUIRED GROUPS
-            elif data == "admin_groups":
-
-                bot.edit_message_text(
-                    "👥 <b>REQUIRED GROUP MANAGEMENT</b>\n\n"
-                    "Manage required groups for target groups:",
-                    call.message.chat.id,
-                    call.message.message_id,
-                    reply_markup=required_group_keyboard(),
                     parse_mode="HTML"
                 )
 
@@ -160,7 +125,7 @@ def register_admin_handlers(bot):
 
                 bot.edit_message_text(
                     "🔗 <b>SOURCE GROUP MANAGEMENT</b>\n\n"
-                    "Manage source groups:",
+                    "Manage your source groups:",
                     call.message.chat.id,
                     call.message.message_id,
                     reply_markup=source_group_keyboard(),
@@ -179,11 +144,11 @@ def register_admin_handlers(bot):
                     parse_mode="HTML"
                 )
 
-            # RESTRICTED USERS
+            # RESTRICTION MANAGEMENT
             elif data == "admin_restricted":
 
                 bot.edit_message_text(
-                    "🚫 <b>RESTRICTED USERS</b>\n\n"
+                    "🚫 <b>RESTRICTION MANAGEMENT</b>\n\n"
                     "Manage restricted users:",
                     call.message.chat.id,
                     call.message.message_id,
@@ -201,8 +166,6 @@ def register_admin_handlers(bot):
                     "━━━━━━━━━━━━━━━━━━\n\n"
                     f"🎯 Target Groups: <b>{stats.get('target_groups', 0)}</b>\n"
                     f"📢 Target Channels: <b>{stats.get('target_channels', 0)}</b>\n"
-                    f"📡 Required Channels: <b>{stats.get('required_channels', 0)}</b>\n"
-                    f"👥 Required Groups: <b>{stats.get('required_groups', 0)}</b>\n"
                     f"🔗 Source Groups: <b>{stats.get('source_groups', 0)}</b>\n\n"
                     f"👤 Total Users: <b>{stats.get('users', 0)}</b>\n"
                     f"💬 Private Users: <b>{stats.get('private_users', 0)}</b>\n"
@@ -213,7 +176,7 @@ def register_admin_handlers(bot):
                     "━━━━━━━━━━━━━━━━━━"
                 )
 
-                markup = InlineKeyboardMarkup()
+                markup = InlineKeyboardMarkup(row_width=2)
 
                 markup.add(
                     InlineKeyboardButton(
@@ -234,38 +197,24 @@ def register_admin_handlers(bot):
                     parse_mode="HTML"
                 )
 
-            # MANUAL BACKUP
+            # BACKUP & RECOVERY
             elif data == "admin_backup":
 
                 bot.edit_message_text(
-                    "💾 <b>MANUAL BACKUP</b>\n\n"
-                    "Create a database backup:",
+                    "💾 <b>BACKUP & RECOVERY</b>\n"
+                    "━━━━━━━━━━━━━━━━━━\n\n"
+                    "Select an option:\n\n"
+                    "🔄 Automatic Backup Settings\n"
+                    "💾 Create Manual Backup\n"
+                    "♻️ Manual Recovery",
                     call.message.chat.id,
                     call.message.message_id,
                     reply_markup=backup_keyboard(),
                     parse_mode="HTML"
                 )
 
-            # MANUAL RECOVERY
-            elif data == "admin_recovery":
-
-                bot.edit_message_text(
-                    "♻️ <b>MANUAL RECOVERY</b>\n\n"
-                    "Restore your database:",
-                    call.message.chat.id,
-                    call.message.message_id,
-                    reply_markup=recovery_keyboard(),
-                    parse_mode="HTML"
-                )
-
-            # DIRECT BROADCAST
+            # BROADCAST
             elif data == "admin_broadcast":
-
-                bot.send_message(
-                    call.message.chat.id,
-                    "📢 <b>OPENING BROADCAST PANEL...</b>",
-                    parse_mode="HTML"
-                )
 
                 start_broadcast(
                     bot,
