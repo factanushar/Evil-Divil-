@@ -163,33 +163,27 @@ def check_channel_membership(bot, user_id, channel_id):
 # CHANNEL KEYBOARD
 # ==========================================
 
+def get_missing_channels(bot, user_id):
+    """Return only target channels the user has not joined yet."""
+    return [
+        channel for channel in get_compulsory_channels()
+        if not check_channel_membership(bot, user_id, channel["group_id"])
+    ]
+
+
 def get_verification_keyboard(channels):
-
     markup = InlineKeyboardMarkup(row_width=1)
-
     for channel in channels:
-
         username = channel["username"]
         channel_name = channel["group_name"]
-
         if username:
-
             link = f"https://t.me/{username.lstrip('@')}"
-
-            markup.add(
-                InlineKeyboardButton(
-                    f"📢 {channel_name}",
-                    url=link
-                )
-            )
-
-    markup.add(
-        InlineKeyboardButton(
-            "🔐 VERIFY NOW",
-            callback_data="verify_membership"
-        )
-    )
-
+            markup.add(InlineKeyboardButton(
+                f"➕ JOIN {channel_name}", url=link, style="primary"
+            ))
+    markup.add(InlineKeyboardButton(
+        "🔴 VERIFY NOW", callback_data="verify_membership", style="danger"
+    ))
     return markup
 
 
@@ -257,29 +251,26 @@ def unrestrict_user(bot, group_id, user_id):
 # SEND VERIFICATION MESSAGE
 # ==========================================
 
-def send_verification_message(bot, chat_id):
-
-    channels = get_compulsory_channels()
+def send_verification_message(bot, chat_id, user_id=None):
+    if user_id is None:
+        # Backward-compatible fallback; private /start always supplies user_id.
+        channels = get_compulsory_channels()
+    else:
+        channels = get_missing_channels(bot, user_id)
 
     if not channels:
-
         bot.send_message(
             chat_id,
-            "⚠️ Verification channels abhi configure nahi hain."
+            "✅ <b>You're already verified.</b>",
+            parse_mode="HTML"
         )
-
         return
-
-    markup = get_verification_keyboard(channels)
 
     bot.send_message(
         chat_id,
-        "🔐 <b>MEMBERSHIP VERIFICATION</b>\n\n"
-        "Group mein messaging unlock karne ke liye "
-        "neeche diye gaye sabhi Target Channels join karo.\n\n"
-        "Sabhi channels join karne ke baad VERIFY NOW press karo.\n\n"
-        f"📢 Required Channels: <b>{len(channels)}</b>",
-        reply_markup=markup
+        "<b>JOIN THE CHANNELS BELOW</b>\n<i>Only channels you're missing are shown.</i>",
+        reply_markup=get_verification_keyboard(channels),
+        parse_mode="HTML"
     )
 
 
@@ -323,13 +314,12 @@ def restrict_source_user(bot, source_group_id, user):
 
     link = source_verification_link(bot, source_group_id)
     markup = InlineKeyboardMarkup(row_width=1)
-    markup.add(InlineKeyboardButton("🔴 START VERIFICATION", url=link))
+    markup.add(InlineKeyboardButton("🔴 START VERIFICATION", url=link, style="danger"))
     try:
         bot.send_message(
             source_group_id,
-            f"⚠️ <b>You are not joined all required channels!</b>\n\n"
-            f"{escape(user.first_name or 'User')}, please join every Target Channel and complete verification. "
-            "Your messaging permission is temporarily restricted until verification is complete.",
+            "⚠️ <b>CHANNEL JOIN REQUIRED</b>\n"
+            "<i>Join all required channels to restore messaging access.</i>",
             reply_markup=markup,
             parse_mode="HTML"
         )
@@ -462,18 +452,18 @@ def register_verification_handlers(bot):
 
         if missing_channels:
 
-            markup = get_verification_keyboard(
-                missing_channels
-            )
-
-            bot.send_message(
-                call.message.chat.id,
-                "❌ <b>VERIFICATION INCOMPLETE</b>\n\n"
-                f"Abhi {len(missing_channels)} channels join karne baaki hain.\n\n"
-                "Sabhi channels join karke dobara VERIFY NOW press karo.",
-                reply_markup=markup
-            )
-
+            markup = get_verification_keyboard(missing_channels)
+            try:
+                bot.edit_message_text(
+                    "⚠️ <b>VERIFICATION INCOMPLETE</b>\n"
+                    "<i>Join the remaining channels, then verify again.</i>",
+                    call.message.chat.id,
+                    call.message.message_id,
+                    reply_markup=markup,
+                    parse_mode="HTML"
+                )
+            except Exception:
+                logger.exception("Could not update verification message")
             return
 
         # ==================================
@@ -505,11 +495,15 @@ def register_verification_handlers(bot):
             conn.close()
 
         if not records and not source_records:
-            bot.send_message(
-                call.message.chat.id,
-                "✅ <b>Membership Verified!</b>\n\n"
-                "Aapki membership successfully verify ho gayi."
-            )
+            try:
+                bot.edit_message_text(
+                    "✅ <b>MEMBERSHIP VERIFIED</b>\n<i>You're all set. Messaging access is available.</i>",
+                    call.message.chat.id,
+                    call.message.message_id,
+                    parse_mode="HTML"
+                )
+            except Exception:
+                logger.exception("Could not update verified message")
             return
 
         success_count = 0
@@ -546,12 +540,15 @@ def register_verification_handlers(bot):
 
         if AUTO_UNRESTRICT and success_count:
 
-            bot.send_message(
-                call.message.chat.id,
-                "🎉 <b>VERIFICATION SUCCESSFUL!</b>\n\n"
-                "Aapki membership verify ho gayi hai.\n"
-                "Ab aap Target Group mein messages send kar sakte hain. ✅"
-            )
+            try:
+                bot.edit_message_text(
+                    "✅ <b>MEMBERSHIP VERIFIED</b>\n<i>Your messaging access has been restored.</i>",
+                    call.message.chat.id,
+                    call.message.message_id,
+                    parse_mode="HTML"
+                )
+            except Exception:
+                logger.exception("Could not update verification success message")
 
         elif not AUTO_UNRESTRICT:
 
