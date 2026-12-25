@@ -143,7 +143,7 @@ def start_command(message):
         )
 
         if message.chat.type == "private" and len(message.text.split()) > 1 and message.text.split(maxsplit=1)[1].startswith("verify_"):
-            send_verification_message(bot, message.chat.id)
+            send_verification_message(bot, message.chat.id, user.id)
         else:
             bot.send_message(
                 message.chat.id,
