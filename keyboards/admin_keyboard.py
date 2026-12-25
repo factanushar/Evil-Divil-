@@ -160,11 +160,11 @@ def user_management_keyboard():
     markup.add(
         InlineKeyboardButton(
             "🔍 Search User",
-            callback_data="search_user"
+            callback_data="users_search"
         ),
         InlineKeyboardButton(
             "📋 All Users",
-            callback_data="list_users"
+            callback_data="users_list"
         )
     )
 
