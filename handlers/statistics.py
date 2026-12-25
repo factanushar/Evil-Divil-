@@ -2,88 +2,72 @@
 # STATISTICS DASHBOARD
 # ==========================================
 
+import logging
 from html import escape
 
-from configuration import MAIN_ADMIN_ID
+from configuration import MAIN_ADMIN_IDS
 from database.database import get_database_statistics
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+logger = logging.getLogger(__name__)
 
 
 def is_admin(user_id):
-    return user_id == MAIN_ADMIN_ID
+    return user_id in MAIN_ADMIN_IDS
+
+
+def build_statistics_text(stats):
+    return (
+        "📊 <b>BOT STATISTICS DASHBOARD</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "👥 <b>USER STATISTICS</b>\n"
+        f"• Total Users: <b>{stats.get('users', 0)}</b>\n"
+        f"• Private Users: <b>{stats.get('private_users', 0)}</b>\n"
+        f"• Verified Users: <b>{stats.get('verified_users', 0)}</b>\n"
+        f"• Restricted Records: <b>{stats.get('restricted_users', 0)}</b>\n\n"
+        "🎯 <b>TARGET MANAGEMENT</b>\n"
+        f"• Target Groups: <b>{stats.get('target_groups', 0)}</b>\n"
+        f"• Target Channels: <b>{stats.get('target_channels', 0)}</b>\n"
+        f"• Source Groups: <b>{stats.get('source_groups', 0)}</b>\n\n"
+        "📁 <b>DATABASE</b>\n"
+        f"• Verification History: <b>{stats.get('verification_history', 0)}</b>\n"
+        f"• Backup Records: <b>{stats.get('backup_records', 0)}</b>"
+    )
+
+
+def statistics_keyboard():
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(InlineKeyboardButton("🔄 Refresh Statistics", callback_data="refresh_statistics"))
+    markup.add(InlineKeyboardButton("🔙 Admin Panel", callback_data="admin_home"))
+    return markup
 
 
 def register_statistics_handlers(bot):
-
-    @bot.callback_query_handler(
-        func=lambda call: call.data == "refresh_statistics"
-    )
+    @bot.callback_query_handler(func=lambda call: call.data == "refresh_statistics")
     def refresh_statistics(call):
-
         if not is_admin(call.from_user.id):
-            bot.answer_callback_query(
-                call.id,
-                "⛔ Access Denied!"
-            )
+            bot.answer_callback_query(call.id, "⛔ Access Denied!", show_alert=True)
             return
-
-        bot.answer_callback_query(
-            call.id,
-            "📊 Statistics Updated!"
-        )
 
         try:
             stats = get_database_statistics()
-
-            text = (
-                "📊 <b>BOT STATISTICS DASHBOARD</b>\n\n"
-
-                "👥 <b>USER STATISTICS</b>\n"
-                f"• Total Users: <b>{stats.get('users', 0)}</b>\n"
-                f"• Verified Users: <b>{stats.get('verified_users', 0)}</b>\n"
-                f"• Restricted Users: <b>{stats.get('restricted_users', 0)}</b>\n\n"
-
-                "📌 <b>GROUP STATISTICS</b>\n"
-                f"• Target Groups: <b>{stats.get('target_groups', 0)}</b>\n"
-                f"• Source Groups: <b>{stats.get('source_groups', 0)}</b>\n\n"
-
-                "🔐 <b>FORCE JOIN STATISTICS</b>\n"
-                f"• Required Channels: <b>{stats.get('required_channels', 0)}</b>\n"
-                f"• Required Groups: <b>{stats.get('required_groups', 0)}</b>\n\n"
-
-                "📁 <b>DATABASE STATISTICS</b>\n"
-                f"• Verification Records: <b>{stats.get('verification_history', 0)}</b>\n"
-                f"• Backup Records: <b>{stats.get('backup_records', 0)}</b>\n"
-            )
-
-            from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
-
-            markup = InlineKeyboardMarkup()
-
-            markup.add(
-                InlineKeyboardButton(
-                    "🔄 Refresh Statistics",
-                    callback_data="refresh_statistics"
-                )
-            )
-
-            markup.add(
-                InlineKeyboardButton(
-                    "🔙 Admin Panel",
-                    callback_data="admin_home"
-                )
-            )
-
             bot.edit_message_text(
-                text,
+                build_statistics_text(stats),
                 call.message.chat.id,
                 call.message.message_id,
-                reply_markup=markup
+                reply_markup=statistics_keyboard(),
+                parse_mode="HTML"
             )
-
+            bot.answer_callback_query(call.id, "📊 Statistics Updated!")
         except Exception as error:
-
-            bot.send_message(
-                call.message.chat.id,
-                "❌ Statistics load नहीं हो पाईं।\n\n"
-                f"<code>{escape(str(error)[:400])}</code>"
-            )
+            logger.exception("Statistics refresh failed")
+            bot.answer_callback_query(call.id, "Unable to refresh statistics.", show_alert=True)
+            try:
+                bot.send_message(
+                    call.message.chat.id,
+                    "❌ Statistics load nahi ho paayi.\n"
+                    f"<code>{escape(str(error)[:350])}</code>",
+                    parse_mode="HTML"
+                )
+            except Exception:
+                logger.exception("Could not send statistics error to admin")
