@@ -298,14 +298,27 @@ def has_started_private_chat(user_id):
         conn.close()
 
 
-def restrict_source_user(bot, source_group_id, user):
-    """Restrict an unverified sender, warn in-group, and DM users who started the bot."""
+def restrict_source_user(bot, source_group_id, user, message=None):
+    """Delete unverified messages, restrict the sender, and notify them once."""
     channels = get_compulsory_channels()
     if not channels:
         return
 
     if all(check_channel_membership(bot, user.id, ch["group_id"]) for ch in channels):
         return
+
+    # Remove every message sent before verification, including messages sent
+    # after the member has already been restricted.
+    if message is not None:
+        try:
+            bot.delete_message(source_group_id, message.message_id)
+        except Exception:
+            logger.warning(
+                "Could not delete unverified message %s in %s",
+                message.message_id,
+                source_group_id,
+                exc_info=True
+            )
 
     # Avoid repeated warning spam once the user is already restricted.
     ensure_source_status_table()
@@ -338,12 +351,14 @@ def restrict_source_user(bot, source_group_id, user):
 
     link = source_verification_link(bot, source_group_id)
     markup = InlineKeyboardMarkup(row_width=1)
-    markup.add(InlineKeyboardButton("🔴 START VERIFICATION", url=link, style="danger"))
+    markup.add(InlineKeyboardButton("🔴 VERIFY TO SEND MESSAGES", url=link, style="danger"))
+    display_name = escape(user.first_name or "Member")
+    mention = f'<a href="tg://user?id={user.id}">{display_name}</a>'
     try:
         bot.send_message(
             source_group_id,
-            "⚠️ <b>CHANNEL JOIN REQUIRED</b>\n"
-            "<i>Join all required channels to restore messaging access.</i>",
+            f"⚠️ {mention}, your message was removed.\n"
+            "<i>Join all required channels and verify to restore messaging access.</i>",
             reply_markup=markup,
             parse_mode="HTML"
         )
@@ -612,7 +627,12 @@ def register_verification_handlers(bot):
                 username=message.from_user.username,
                 is_bot=message.from_user.is_bot
             )
-            restrict_source_user(bot, message.chat.id, message.from_user)
+            restrict_source_user(
+                bot,
+                message.chat.id,
+                message.from_user,
+                message=message
+            )
         except Exception:
             logger.exception("Source group message enforcement failed")
 
