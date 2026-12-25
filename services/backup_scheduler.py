@@ -8,7 +8,6 @@ import pytz
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from configuration import (
-    AUTO_BACKUP_ENABLED,
     BACKUP_TIME,
     BACKUP_TIMEZONE
 )
@@ -42,10 +41,6 @@ def automatic_backup():
 def start_backup_scheduler():
 
     global scheduler
-
-    if not AUTO_BACKUP_ENABLED:
-        logger.info("Automatic backup is disabled.")
-        return
 
     if scheduler and scheduler.running:
         logger.info("Backup scheduler is already running.")
