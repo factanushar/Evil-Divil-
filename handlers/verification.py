@@ -50,6 +50,41 @@ def get_connection():
     return conn
 
 
+def ensure_source_status_table():
+    conn = get_connection()
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS source_group_user_status (
+                user_id INTEGER NOT NULL,
+                source_group_id INTEGER NOT NULL,
+                verification_status TEXT DEFAULT 'pending',
+                restriction_status TEXT DEFAULT 'restricted',
+                updated_at TEXT,
+                PRIMARY KEY(user_id, source_group_id)
+            )
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+
+def set_source_user_status(user_id, source_group_id, verification_status, restriction_status):
+    ensure_source_status_table()
+    conn = get_connection()
+    try:
+        conn.execute("""
+            INSERT INTO source_group_user_status
+                (user_id, source_group_id, verification_status, restriction_status, updated_at)
+            VALUES (?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(user_id, source_group_id) DO UPDATE SET
+                verification_status=excluded.verification_status,
+                restriction_status=excluded.restriction_status,
+                updated_at=excluded.updated_at
+        """, (user_id, source_group_id, verification_status, restriction_status))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 # ==========================================
 # PERMISSIONS
 # ==========================================
@@ -249,6 +284,60 @@ def send_verification_message(bot, chat_id):
 
 
 # ==========================================
+# SOURCE GROUP MESSAGE ENFORCEMENT
+# ==========================================
+
+def source_verification_link(bot, source_group_id):
+    username = bot.get_me().username
+    return f"https://t.me/{username}?start=verify_{source_group_id}"
+
+def restrict_source_user(bot, source_group_id, user):
+    """Restrict an unverified sender in the source group and show instructions."""
+    channels = get_compulsory_channels()
+    if not channels:
+        return
+
+    if all(check_channel_membership(bot, user.id, ch["group_id"]) for ch in channels):
+        return
+
+    # Avoid repeated warning spam once the user is already restricted.
+    ensure_source_status_table()
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT restriction_status FROM source_group_user_status WHERE user_id=? AND source_group_id=?",
+            (user.id, source_group_id)
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row and row["restriction_status"] == "restricted":
+        return
+
+    try:
+        bot.restrict_chat_member(source_group_id, user.id, permissions=restricted_permissions())
+        set_source_user_status(user.id, source_group_id, "pending", "restricted")
+    except Exception:
+        logger.exception("Could not restrict unverified source-group member")
+        return
+
+    link = source_verification_link(bot, source_group_id)
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(InlineKeyboardButton("🔴 START VERIFICATION", url=link))
+    try:
+        bot.send_message(
+            source_group_id,
+            f"⚠️ <b>You are not joined all required channels!</b>\n\n"
+            f"{escape(user.first_name or 'User')}, please join every Target Channel and complete verification. "
+            "Your messaging permission is temporarily restricted until verification is complete.",
+            reply_markup=markup,
+            parse_mode="HTML"
+        )
+    except Exception:
+        logger.exception("Could not send source-group verification notice")
+
+
+# ==========================================
 # REGISTER VERIFICATION HANDLERS
 # ==========================================
 
@@ -405,14 +494,22 @@ def register_verification_handlers(bot):
         finally:
             conn.close()
 
-        if not records:
+        ensure_source_status_table()
+        conn = get_connection()
+        try:
+            source_records = conn.execute("""
+                SELECT source_group_id FROM source_group_user_status
+                WHERE user_id=? AND restriction_status='restricted'
+            """, (user_id,)).fetchall()
+        finally:
+            conn.close()
 
+        if not records and not source_records:
             bot.send_message(
                 call.message.chat.id,
                 "✅ <b>Membership Verified!</b>\n\n"
                 "Aapki membership successfully verify ho gayi."
             )
-
             return
 
         success_count = 0
@@ -432,6 +529,20 @@ def register_verification_handlers(bot):
                     success_count += 1
                 else:
                     failed_count += 1
+
+        if AUTO_UNRESTRICT:
+            for source_record in source_records:
+                source_group_id = source_record["source_group_id"]
+                try:
+                    bot.restrict_chat_member(
+                        source_group_id, user_id,
+                        permissions=unrestricted_permissions()
+                    )
+                    set_source_user_status(user_id, source_group_id, "verified", "unrestricted")
+                    success_count += 1
+                except Exception:
+                    failed_count += 1
+                    logger.exception("Could not unrestrict verified user in source group %s", source_group_id)
 
         if AUTO_UNRESTRICT and success_count:
 
@@ -459,5 +570,29 @@ def register_verification_handlers(bot):
                 f"Failed: {failed_count}\n\n"
                 "Please contact an administrator."
             )
+
+    # ======================================
+    # SOURCE GROUP MESSAGE MEMBERSHIP CHECK
+    # ======================================
+    @bot.message_handler(
+        content_types=["text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location", "venue", "poll"],
+        func=lambda message: message.chat.type in ("group", "supergroup")
+    )
+    def source_group_message_handler(message):
+        try:
+            if not message.from_user or message.from_user.is_bot:
+                return
+            source_ids = {g["group_id"] for g in get_source_groups() if g["status"] == "active"}
+            if message.chat.id not in source_ids:
+                return
+            save_user(
+                user_id=message.from_user.id,
+                first_name=message.from_user.first_name,
+                username=message.from_user.username,
+                is_bot=message.from_user.is_bot
+            )
+            restrict_source_user(bot, message.chat.id, message.from_user)
+        except Exception:
+            logger.exception("Source group message enforcement failed")
 
     logger.info("Verification handlers registered.")
