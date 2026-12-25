@@ -142,14 +142,15 @@ def start_command(message):
             message.chat.type == "private"
         )
 
-        if message.chat.type == "private" and len(message.text.split()) > 1 and message.text.split(maxsplit=1)[1].startswith("verify_"):
+        # Every private /start checks the user's current Target Channel status,
+        # whether they opened the bot manually or through a group deep link.
+        if message.chat.type == "private":
             send_verification_message(bot, message.chat.id, user.id)
         else:
             bot.send_message(
                 message.chat.id,
                 f"👋 Welcome to <b>{BOT_NAME}</b>!\n\n"
-                "Your membership verification assistant is ready.\n\n"
-                "Use the verification link from your group to complete membership verification."
+                "Open the bot in private chat to check your membership status."
             )
 
     except Exception as error:
