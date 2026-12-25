@@ -68,10 +68,16 @@ def register_admin_handlers(bot):
     def admin_command(message):
 
         if not is_admin(message.from_user.id):
-            bot.reply_to(message, "⛔ You are not authorized.")
+            bot.reply_to(
+                message,
+                "⛔ You are not authorized."
+            )
             return
 
-        show_admin_panel(bot, message.chat.id)
+        show_admin_panel(
+            bot,
+            message.chat.id
+        )
 
     # --------------------------------------
     # ADMIN CALLBACKS
@@ -204,9 +210,9 @@ def register_admin_handlers(bot):
                     "💾 <b>BACKUP & RECOVERY</b>\n"
                     "━━━━━━━━━━━━━━━━━━\n\n"
                     "Select an option:\n\n"
-                    "🔄 Automatic Backup Settings\n"
                     "💾 Create Manual Backup\n"
-                    "♻️ Manual Recovery",
+                    "♻️ Manual Recovery\n\n"
+                    "🕛 Automatic Backup: Daily at 12:00 AM (IST)",
                     call.message.chat.id,
                     call.message.message_id,
                     reply_markup=backup_keyboard(),
