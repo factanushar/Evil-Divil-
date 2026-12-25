@@ -4,43 +4,40 @@
 # ==========================================
 
 import os
-import sqlite3
-import shutil
-import logging
+import json
 import uuid
+import shutil
+import sqlite3
+import logging
 
-from services.backup_service import create_backup
 from configuration import DATABASE_FILE
+from services.backup_service import create_backup
 
 logger = logging.getLogger(__name__)
 
+PENDING_RESTORE_FILE = (
+    os.path.abspath(DATABASE_FILE) + ".pending_restore.json"
+)
+
 
 # ==========================================
-# VALIDATE BACKUP
+# VALIDATE DATABASE
 # ==========================================
 
 def validate_backup(backup_path):
 
     if not os.path.isfile(backup_path):
-        raise FileNotFoundError(
-            "Backup file not found."
-        )
+        raise FileNotFoundError("Backup file not found.")
 
-    conn = sqlite3.connect(
-        backup_path,
-        timeout=30
-    )
+    conn = sqlite3.connect(backup_path, timeout=30)
 
     try:
-
         result = conn.execute(
             "PRAGMA integrity_check"
         ).fetchone()
 
         if not result or result[0] != "ok":
-            raise ValueError(
-                "Backup database is corrupted."
-            )
+            raise ValueError("Database integrity check failed.")
 
         tables = conn.execute("""
             SELECT name
@@ -48,9 +45,7 @@ def validate_backup(backup_path):
             WHERE type = 'table'
         """).fetchall()
 
-        table_names = {
-            row[0] for row in tables
-        }
+        table_names = {row[0] for row in tables}
 
         required_tables = {
             "target_groups",
@@ -61,14 +56,11 @@ def validate_backup(backup_path):
             "backup_records"
         }
 
-        missing_tables = (
-            required_tables - table_names
-        )
+        missing = required_tables - table_names
 
-        if missing_tables:
+        if missing:
             raise ValueError(
-                "Backup missing required tables: "
-                + ", ".join(sorted(missing_tables))
+                "Missing tables: " + ", ".join(sorted(missing))
             )
 
     finally:
@@ -78,80 +70,121 @@ def validate_backup(backup_path):
 
 
 # ==========================================
-# PREPARE DATABASE RESTORE
+# PREPARE RESTORE
 # ==========================================
 
 def restore_database(backup_path):
 
-    active_database = os.path.abspath(
-        DATABASE_FILE
-    )
-
-    selected_backup = os.path.abspath(
-        backup_path
-    )
+    active_database = os.path.abspath(DATABASE_FILE)
+    selected_backup = os.path.abspath(backup_path)
 
     if selected_backup == active_database:
-        raise ValueError(
-            "Cannot restore active database from itself."
+        raise ValueError("Cannot restore active database.")
+
+    if os.path.exists(PENDING_RESTORE_FILE):
+        raise RuntimeError(
+            "Another database restore is already pending."
         )
 
-    # VALIDATE SELECTED BACKUP
     validate_backup(selected_backup)
 
-    database_directory = os.path.dirname(
+    database_directory = os.path.dirname(active_database)
+    os.makedirs(database_directory, exist_ok=True)
+
+    # Create safety backup before preparing restore.
+    safety_backup = create_backup("pre_restore")
+
+    staged_path = (
         active_database
-    )
-
-    if database_directory:
-        os.makedirs(
-            database_directory,
-            exist_ok=True
-        )
-
-    # CREATE CURRENT DATABASE SAFETY BACKUP
-    safety_backup = create_backup(
-        backup_type="pre_restore"
-    )
-
-    temporary_path = (
-        active_database
-        + ".restore."
+        + ".restore_"
         + uuid.uuid4().hex
         + ".pending"
     )
 
     try:
+        shutil.copy2(selected_backup, staged_path)
 
-        # COPY SELECTED BACKUP TO STAGING FILE
-        shutil.copy2(
-            selected_backup,
-            temporary_path
-        )
+        validate_backup(staged_path)
 
-        # VALIDATE STAGED DATABASE
-        validate_backup(
-            temporary_path
-        )
-
-        logger.info(
-            "Database restore prepared. "
-            "Final replacement must happen after bot shutdown."
-        )
-
-        return {
-            "status": "prepared",
-            "staged_path": temporary_path,
+        pending_data = {
+            "staged_path": os.path.abspath(staged_path),
+            "source_backup": os.path.basename(selected_backup),
             "safety_backup": safety_backup["file_name"]
         }
 
+        temporary_marker = PENDING_RESTORE_FILE + ".tmp"
+
+        with open(temporary_marker, "w", encoding="utf-8") as file:
+            json.dump(pending_data, file, indent=4)
+
+        os.replace(temporary_marker, PENDING_RESTORE_FILE)
+
+        logger.info("Database restore prepared for next startup.")
+
+        return {
+            "status": "pending",
+            "safety_backup": safety_backup["file_name"],
+            "source_backup": os.path.basename(selected_backup)
+        }
+
     except Exception:
+        if os.path.exists(staged_path):
+            os.remove(staged_path)
 
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+        logger.exception("Could not prepare database restore.")
+        raise
 
-        logger.exception(
-            "Database recovery preparation failed."
+
+# ==========================================
+# APPLY PENDING RESTORE
+# MUST RUN BEFORE DATABASE INITIALIZATION
+# ==========================================
+
+def apply_pending_restore():
+
+    if not os.path.isfile(PENDING_RESTORE_FILE):
+        return False
+
+    active_database = os.path.abspath(DATABASE_FILE)
+
+    with open(PENDING_RESTORE_FILE, "r", encoding="utf-8") as file:
+        pending_data = json.load(file)
+
+    staged_path = os.path.abspath(
+        pending_data["staged_path"]
+    )
+
+    if not os.path.isfile(staged_path):
+        raise FileNotFoundError(
+            "Pending restore database file is missing."
         )
 
-        raise
+    validate_backup(staged_path)
+
+    # Checkpoint any existing WAL before replacing the database.
+    if os.path.isfile(active_database):
+        conn = sqlite3.connect(active_database, timeout=30)
+
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+
+    # Remove stale temporary SQLite journal files.
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = active_database + suffix
+
+        if os.path.exists(sidecar):
+            os.remove(sidecar)
+
+    # Replace database before any application DB connections start.
+    os.replace(staged_path, active_database)
+
+    os.remove(PENDING_RESTORE_FILE)
+
+    logger.info(
+        "Pending database restore applied successfully: %s",
+        pending_data.get("source_backup")
+    )
+
+    return True
