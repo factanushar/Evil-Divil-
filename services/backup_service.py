@@ -28,13 +28,18 @@ def create_backup(backup_type="manual"):
 
     os.makedirs(BACKUP_DIR, exist_ok=True)
 
-    if not os.path.exists(DATABASE_FILE):
-        raise FileNotFoundError("Database file not found.")
+    database_path = os.path.abspath(DATABASE_FILE)
+    backup_directory = os.path.abspath(BACKUP_DIR)
+
+    if not os.path.isfile(database_path):
+        raise FileNotFoundError(
+            "Active database file not found."
+        )
 
     timezone = pytz.timezone(BACKUP_TIMEZONE)
 
     timestamp = datetime.now(timezone).strftime(
-        "%Y%m%d_%H%M%S"
+        "%Y%m%d_%H%M%S_%f"
     )
 
     file_name = (
@@ -42,18 +47,22 @@ def create_backup(backup_type="manual"):
     )
 
     backup_path = os.path.join(
-        BACKUP_DIR,
+        backup_directory,
         file_name
     )
 
     source_conn = None
     backup_conn = None
+    record_conn = None
 
     try:
 
+        # ==================================
         # OPEN DATABASE CONNECTIONS
+        # ==================================
+
         source_conn = sqlite3.connect(
-            DATABASE_FILE,
+            database_path,
             timeout=30
         )
 
@@ -62,20 +71,45 @@ def create_backup(backup_type="manual"):
             timeout=30
         )
 
+        # ==================================
         # CREATE SQLITE BACKUP
-        source_conn.backup(backup_conn)
+        # ==================================
 
-        backup_conn.commit()
+        source_conn.backup(
+            backup_conn,
+            pages=100,
+            sleep=0.1
+        )
 
+        # ==================================
         # VERIFY BACKUP INTEGRITY
+        # ==================================
+
         result = backup_conn.execute(
             "PRAGMA integrity_check"
         ).fetchone()
 
         if not result or result[0] != "ok":
             raise RuntimeError(
-                "Backup integrity check failed."
+                "Backup integrity verification failed."
             )
+
+        # Check backup records table exists
+        table = backup_conn.execute("""
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'table'
+            AND name = 'backup_records'
+        """).fetchone()
+
+        if not table:
+            raise RuntimeError(
+                "backup_records table is missing."
+            )
+
+        # ==================================
+        # CLOSE BACKUP CONNECTIONS
+        # ==================================
 
         backup_conn.close()
         backup_conn = None
@@ -83,44 +117,48 @@ def create_backup(backup_type="manual"):
         source_conn.close()
         source_conn = None
 
-        # GET FILE SIZE
+        # ==================================
+        # GET BACKUP FILE SIZE
+        # ==================================
+
         file_size = os.path.getsize(
             backup_path
         )
 
+        # ==================================
         # SAVE BACKUP RECORD
-        conn = sqlite3.connect(
-            DATABASE_FILE,
+        # ==================================
+
+        record_conn = sqlite3.connect(
+            database_path,
             timeout=30
         )
 
-        try:
-
-            conn.execute("""
-                INSERT INTO backup_records (
-                    file_name,
-                    file_path,
-                    backup_type,
-                    file_size,
-                    status,
-                    created_at
-                )
-                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            """, (
+        record_conn.execute("""
+            INSERT INTO backup_records (
                 file_name,
-                backup_path,
+                file_path,
                 backup_type,
                 file_size,
-                "success"
-            ))
+                status,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """, (
+            file_name,
+            backup_path,
+            backup_type,
+            file_size,
+            "success"
+        ))
 
-            conn.commit()
+        record_conn.commit()
 
-        finally:
-            conn.close()
+        record_conn.close()
+        record_conn = None
 
         logger.info(
-            "Database backup created successfully: %s",
+            "Database backup completed: %s",
             backup_path
         )
 
@@ -139,8 +177,16 @@ def create_backup(backup_type="manual"):
         if source_conn:
             source_conn.close()
 
+        if record_conn:
+            record_conn.close()
+
         if os.path.exists(backup_path):
-            os.remove(backup_path)
+            try:
+                os.remove(backup_path)
+            except OSError:
+                logger.exception(
+                    "Could not remove incomplete backup."
+                )
 
         logger.exception(
             "Database backup failed."
