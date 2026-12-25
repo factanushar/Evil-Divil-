@@ -149,10 +149,13 @@ def receive_broadcast(message, admin_id):
         "user_count": len(users)
     }
 
+    # Escape user-provided text in the preview so ordinary messages containing
+    # &, <, > or unmatched HTML cannot break the admin panel.
+    from html import escape as html_escape
     preview = (
         "📢 <b>BROADCAST PREVIEW</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
-        f"{broadcast_text}\n\n"
+        f"{html_escape(broadcast_text)}\n\n"
         "━━━━━━━━━━━━━━━━━━\n"
         f"👥 Recipients: <b>{len(users)}</b>\n\n"
         "Do you want to send this broadcast?"
@@ -240,11 +243,18 @@ def send_broadcast(bot, admin_id):
 
             try:
 
-                bot.send_message(
-                    user_id,
-                    broadcast_text,
-                    parse_mode="HTML"
-                )
+                try:
+                    bot.send_message(
+                        user_id,
+                        broadcast_text,
+                        parse_mode="HTML"
+                    )
+                except Exception as parse_error:
+                    # Plain-text fallback keeps broadcasts working when the
+                    # submitted text is not valid Telegram HTML.
+                    if "parse" not in str(parse_error).lower() and "entity" not in str(parse_error).lower():
+                        raise
+                    bot.send_message(user_id, broadcast_text)
 
                 sent += 1
 
