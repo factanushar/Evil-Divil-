@@ -7,6 +7,7 @@ import os
 import sqlite3
 import shutil
 import logging
+import uuid
 
 from services.backup_service import create_backup
 from configuration import DATABASE_FILE
@@ -32,7 +33,6 @@ def validate_backup(backup_path):
 
     try:
 
-        # DATABASE INTEGRITY CHECK
         result = conn.execute(
             "PRAGMA integrity_check"
         ).fetchone()
@@ -42,7 +42,6 @@ def validate_backup(backup_path):
                 "Backup database is corrupted."
             )
 
-        # CHECK REQUIRED CORE TABLES
         tables = conn.execute("""
             SELECT name
             FROM sqlite_master
@@ -79,7 +78,7 @@ def validate_backup(backup_path):
 
 
 # ==========================================
-# RESTORE DATABASE
+# PREPARE DATABASE RESTORE
 # ==========================================
 
 def restore_database(backup_path):
@@ -110,41 +109,39 @@ def restore_database(backup_path):
             exist_ok=True
         )
 
-    # CREATE SAFETY BACKUP
+    # CREATE CURRENT DATABASE SAFETY BACKUP
     safety_backup = create_backup(
         backup_type="pre_restore"
     )
 
     temporary_path = (
-        active_database + ".restore"
+        active_database
+        + ".restore."
+        + uuid.uuid4().hex
+        + ".pending"
     )
 
     try:
 
-        # COPY SELECTED BACKUP
+        # COPY SELECTED BACKUP TO STAGING FILE
         shutil.copy2(
             selected_backup,
             temporary_path
         )
 
-        # VALIDATE TEMPORARY DATABASE
+        # VALIDATE STAGED DATABASE
         validate_backup(
             temporary_path
         )
 
-        # REPLACE ACTIVE DATABASE
-        os.replace(
-            temporary_path,
-            active_database
-        )
-
         logger.info(
-            "Database restored successfully from %s",
-            selected_backup
+            "Database restore prepared. "
+            "Final replacement must happen after bot shutdown."
         )
 
         return {
-            "status": "success",
+            "status": "prepared",
+            "staged_path": temporary_path,
             "safety_backup": safety_backup["file_name"]
         }
 
@@ -154,7 +151,7 @@ def restore_database(backup_path):
             os.remove(temporary_path)
 
         logger.exception(
-            "Database recovery failed."
+            "Database recovery preparation failed."
         )
 
         raise
