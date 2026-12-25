@@ -5,6 +5,7 @@
 
 import logging
 import sqlite3
+
 from html import escape
 
 from telebot.types import (
@@ -23,6 +24,7 @@ from configuration import (
 from database.database import (
     get_target_channels,
     get_target_groups,
+    get_source_groups,
     save_user,
     update_user_status
 )
@@ -83,7 +85,7 @@ def unrestricted_permissions():
 
 
 # ==========================================
-# GET ALL TARGET CHANNELS
+# TARGET CHANNELS
 # ==========================================
 
 def get_compulsory_channels():
@@ -136,6 +138,7 @@ def get_verification_keyboard(channels):
         channel_name = channel["group_name"]
 
         if username:
+
             link = f"https://t.me/{username.lstrip('@')}"
 
             markup.add(
@@ -178,12 +181,9 @@ def restrict_user(bot, group_id, user_id):
 
         return True
 
-    except Exception as error:
+    except Exception:
 
-        logger.exception(
-            "Restriction failed: %s",
-            error
-        )
+        logger.exception("Restriction failed")
 
         return False
 
@@ -211,12 +211,9 @@ def unrestrict_user(bot, group_id, user_id):
 
         return True
 
-    except Exception as error:
+    except Exception:
 
-        logger.exception(
-            "Unrestriction failed: %s",
-            error
-        )
+        logger.exception("Unrestriction failed")
 
         return False
 
@@ -225,7 +222,7 @@ def unrestrict_user(bot, group_id, user_id):
 # SEND VERIFICATION MESSAGE
 # ==========================================
 
-def send_verification_message(bot, chat_id, user_id):
+def send_verification_message(bot, chat_id):
 
     channels = get_compulsory_channels()
 
@@ -257,9 +254,10 @@ def send_verification_message(bot, chat_id, user_id):
 
 def register_verification_handlers(bot):
 
-    # --------------------------------------
-    # NEW MEMBER JOINED
-    # --------------------------------------
+    # ======================================
+    # SINGLE NEW MEMBER HANDLER
+    # SOURCE TRACKING + TARGET VERIFICATION
+    # ======================================
 
     @bot.message_handler(
         content_types=["new_chat_members"]
@@ -268,23 +266,33 @@ def register_verification_handlers(bot):
 
         group_id = message.chat.id
 
-        targets = get_target_groups()
+        try:
 
-        target_ids = [
-            group["group_id"]
-            for group in targets
-        ]
+            target_groups = get_target_groups()
+            source_groups = get_source_groups()
 
-        if group_id not in target_ids:
-            return
+            target_ids = {
+                group["group_id"]
+                for group in target_groups
+            }
 
-        for member in message.new_chat_members:
+            source_ids = {
+                group["group_id"]
+                for group in source_groups
+            }
 
-            if member.is_bot:
-                continue
+            is_target = group_id in target_ids
+            is_source = group_id in source_ids
 
-            try:
+            if not is_target and not is_source:
+                return
 
+            for member in message.new_chat_members:
+
+                if member.is_bot:
+                    continue
+
+                # SAVE USER
                 save_user(
                     user_id=member.id,
                     first_name=member.first_name,
@@ -292,32 +300,42 @@ def register_verification_handlers(bot):
                     is_bot=member.is_bot
                 )
 
-                if AUTO_RESTRICT:
-
-                    success = restrict_user(
-                        bot,
-                        group_id,
-                        member.id
+                # SOURCE GROUP TRACKING
+                if is_source:
+                    logger.info(
+                        "New source member tracked: %s in %s",
+                        member.id,
+                        group_id
                     )
 
-                    if not success:
-                        continue
+                # TARGET GROUP VERIFICATION
+                if is_target:
 
-                send_verification_message(
-                    bot,
-                    group_id,
-                    member.id
-                )
+                    if AUTO_RESTRICT:
 
-            except Exception:
+                        success = restrict_user(
+                            bot,
+                            group_id,
+                            member.id
+                        )
 
-                logger.exception(
-                    "New member verification error"
-                )
+                        if not success:
+                            continue
 
-    # --------------------------------------
+                    send_verification_message(
+                        bot,
+                        group_id
+                    )
+
+        except Exception:
+
+            logger.exception(
+                "New member handler error"
+            )
+
+    # ======================================
     # VERIFY MEMBERSHIP
-    # --------------------------------------
+    # ======================================
 
     @bot.callback_query_handler(
         func=lambda call: call.data == "verify_membership"
@@ -369,9 +387,9 @@ def register_verification_handlers(bot):
 
             return
 
-        # ----------------------------------
-        # FIND TARGET GROUP STATUS
-        # ----------------------------------
+        # ==================================
+        # FIND RESTRICTED TARGET GROUPS
+        # ==================================
 
         conn = get_connection()
 
@@ -398,6 +416,7 @@ def register_verification_handlers(bot):
             return
 
         success_count = 0
+        failed_count = 0
 
         for record in records:
 
@@ -411,6 +430,8 @@ def register_verification_handlers(bot):
                     user_id
                 ):
                     success_count += 1
+                else:
+                    failed_count += 1
 
         if AUTO_UNRESTRICT and success_count:
 
@@ -434,6 +455,8 @@ def register_verification_handlers(bot):
             bot.send_message(
                 call.message.chat.id,
                 "⚠️ Membership verified, lekin unrestriction complete nahi hui.\n"
+                f"Successful: {success_count}\n"
+                f"Failed: {failed_count}\n\n"
                 "Please contact an administrator."
             )
 
