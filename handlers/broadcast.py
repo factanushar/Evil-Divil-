@@ -52,6 +52,7 @@ def start_broadcast(bot, chat_id, admin_id):
     bot.register_next_step_handler(
         msg,
         receive_broadcast,
+        bot,
         admin_id
     )
 
@@ -60,7 +61,7 @@ def start_broadcast(bot, chat_id, admin_id):
 # RECEIVE BROADCAST MESSAGE
 # ==========================================
 
-def receive_broadcast(message, admin_id):
+def receive_broadcast(message, bot, admin_id):
 
     if not is_admin(message.from_user.id):
         return
@@ -70,15 +71,16 @@ def receive_broadcast(message, admin_id):
 
     if message.content_type != "text":
 
-        msg = message.bot.send_message(
+        msg = bot.send_message(
             message.chat.id,
             "❌ Currently, only text broadcasts are supported.\n\n"
             "Please send a text message or /cancel."
         )
 
-        message.bot.register_next_step_handler(
+        bot.register_next_step_handler(
             msg,
             receive_broadcast,
+            bot,
             admin_id
         )
         return
@@ -87,7 +89,7 @@ def receive_broadcast(message, admin_id):
 
     if broadcast_text.lower() == "/cancel":
 
-        message.bot.send_message(
+        bot.send_message(
             message.chat.id,
             "❌ Broadcast cancelled."
         )
@@ -95,14 +97,15 @@ def receive_broadcast(message, admin_id):
 
     if not broadcast_text:
 
-        msg = message.bot.send_message(
+        msg = bot.send_message(
             message.chat.id,
             "❌ Message cannot be empty. Send again or /cancel."
         )
 
-        message.bot.register_next_step_handler(
+        bot.register_next_step_handler(
             msg,
             receive_broadcast,
+            bot,
             admin_id
         )
         return
@@ -113,7 +116,7 @@ def receive_broadcast(message, admin_id):
 
         logger.exception("Unable to fetch broadcast users")
 
-        message.bot.send_message(
+        bot.send_message(
             message.chat.id,
             "❌ Unable to fetch users from database."
         )
@@ -121,7 +124,7 @@ def receive_broadcast(message, admin_id):
 
     if not users:
 
-        message.bot.send_message(
+        bot.send_message(
             message.chat.id,
             "📭 <b>No Broadcast Users Found</b>\n\n"
             "Users must first open the bot privately and send /start.",
@@ -163,7 +166,7 @@ def receive_broadcast(message, admin_id):
 
     try:
 
-        message.bot.send_message(
+        bot.send_message(
             message.chat.id,
             preview,
             reply_markup=markup,
@@ -176,7 +179,7 @@ def receive_broadcast(message, admin_id):
 
         PENDING_BROADCASTS.pop(admin_id, None)
 
-        message.bot.send_message(
+        bot.send_message(
             message.chat.id,
             "❌ Preview failed. Check your HTML formatting."
         )
