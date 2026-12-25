@@ -1,4 +1,5 @@
 # ==========================================
+# FORCE JOIN MANAGER
 # DATABASE BACKUP SERVICE
 # ==========================================
 
@@ -16,9 +17,12 @@ from configuration import (
     BACKUP_TIMEZONE
 )
 
-
 logger = logging.getLogger(__name__)
 
+
+# ==========================================
+# CREATE DATABASE BACKUP
+# ==========================================
 
 def create_backup(backup_type="manual"):
 
@@ -33,7 +37,9 @@ def create_backup(backup_type="manual"):
         "%Y%m%d_%H%M%S"
     )
 
-    file_name = f"forcejoin_{backup_type}_{timestamp}.db"
+    file_name = (
+        f"forcejoin_{backup_type}_{timestamp}.db"
+    )
 
     backup_path = os.path.join(
         BACKUP_DIR,
@@ -44,12 +50,32 @@ def create_backup(backup_type="manual"):
     backup_conn = None
 
     try:
-        source_conn = sqlite3.connect(DATABASE_FILE)
-        backup_conn = sqlite3.connect(backup_path)
 
+        # OPEN DATABASE CONNECTIONS
+        source_conn = sqlite3.connect(
+            DATABASE_FILE,
+            timeout=30
+        )
+
+        backup_conn = sqlite3.connect(
+            backup_path,
+            timeout=30
+        )
+
+        # CREATE SQLITE BACKUP
         source_conn.backup(backup_conn)
 
         backup_conn.commit()
+
+        # VERIFY BACKUP INTEGRITY
+        result = backup_conn.execute(
+            "PRAGMA integrity_check"
+        ).fetchone()
+
+        if not result or result[0] != "ok":
+            raise RuntimeError(
+                "Backup integrity check failed."
+            )
 
         backup_conn.close()
         backup_conn = None
@@ -57,12 +83,19 @@ def create_backup(backup_type="manual"):
         source_conn.close()
         source_conn = None
 
-        file_size = os.path.getsize(backup_path)
+        # GET FILE SIZE
+        file_size = os.path.getsize(
+            backup_path
+        )
 
-        # Save backup record in main database
-        conn = sqlite3.connect(DATABASE_FILE)
+        # SAVE BACKUP RECORD
+        conn = sqlite3.connect(
+            DATABASE_FILE,
+            timeout=30
+        )
 
         try:
+
             conn.execute("""
                 INSERT INTO backup_records (
                     file_name,
@@ -86,7 +119,10 @@ def create_backup(backup_type="manual"):
         finally:
             conn.close()
 
-        logger.info("Database backup created: %s", backup_path)
+        logger.info(
+            "Database backup created successfully: %s",
+            backup_path
+        )
 
         return {
             "file_name": file_name,
@@ -106,5 +142,8 @@ def create_backup(backup_type="manual"):
         if os.path.exists(backup_path):
             os.remove(backup_path)
 
-        logger.exception("Database backup failed.")
+        logger.exception(
+            "Database backup failed."
+        )
+
         raise
