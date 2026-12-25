@@ -11,6 +11,7 @@ from configuration import BOT_TOKEN, BOT_NAME, LOG_LEVEL
 
 from database.database import init_database, save_user
 
+# Recovery service
 from services.recovery_service import apply_pending_restore
 
 # Admin handlers
@@ -21,10 +22,7 @@ from handlers.broadcast import register_broadcast_handlers
 
 # Target and Source management
 from handlers.groups import register_group_handlers
-from handlers.channels import register_channel_handlers
 from handlers.source_groups import register_source_group_handlers
-
-# Verification
 from handlers.verification import register_verification_handlers
 
 # User management
@@ -68,12 +66,19 @@ try:
     restored = apply_pending_restore()
 
     if restored:
-        logger.info("Pending database restore applied.")
+        logger.info(
+            "Pending database restore applied successfully."
+        )
     else:
-        logger.info("No pending database restore.")
+        logger.info(
+            "No pending database restore found."
+        )
 
 except Exception as error:
-    logger.exception("Database restore failed: %s", error)
+    logger.exception(
+        "Pending database restore failed: %s",
+        error
+    )
     sys.exit(1)
 
 
@@ -83,10 +88,16 @@ except Exception as error:
 
 try:
     init_database()
-    logger.info("Database initialized successfully.")
+
+    logger.info(
+        "Database initialized successfully."
+    )
 
 except Exception as error:
-    logger.exception("Database initialization failed: %s", error)
+    logger.exception(
+        "Database initialization failed: %s",
+        error
+    )
     sys.exit(1)
 
 
@@ -109,6 +120,7 @@ bot = telebot.TeleBot(
 def start_command(message):
 
     try:
+
         user = message.from_user
 
         if not user:
@@ -134,12 +146,16 @@ def start_command(message):
             message.chat.id,
             f"👋 Welcome to <b>{BOT_NAME}</b>!\n\n"
             "Your membership verification assistant is ready.\n\n"
-            "Use the verification button in your Target Group "
+            "Use the buttons provided in your target group "
             "to complete membership verification."
         )
 
-    except Exception:
-        logger.exception("Start command error")
+    except Exception as error:
+
+        logger.exception(
+            "Start command error: %s",
+            error
+        )
 
 
 # ==========================================
@@ -163,17 +179,16 @@ try:
 
     register_admin_handlers(bot)
 
-    # Target Management
+    # Target Groups and Target Channels
     register_group_handlers(bot)
-    register_channel_handlers(bot)
 
-    # Verification
-    register_verification_handlers(bot)
-
-    # Source Management
+    # Source Group Management
     register_source_group_handlers(bot)
 
-    # User Management
+    # Verification + Source Member Tracking
+    register_verification_handlers(bot)
+
+    # User and Restriction Management
     register_user_management_handlers(bot)
     register_restricted_user_handlers(bot)
     register_statistics_handlers(bot)
@@ -183,10 +198,17 @@ try:
     register_recovery_handlers(bot)
     register_broadcast_handlers(bot)
 
-    logger.info("All handlers registered successfully.")
+    logger.info(
+        "All handlers registered successfully."
+    )
 
-except Exception:
-    logger.exception("Handler registration failed")
+except Exception as error:
+
+    logger.exception(
+        "Handler registration failed: %s",
+        error
+    )
+
     sys.exit(1)
 
 
@@ -205,7 +227,10 @@ if __name__ == "__main__":
         start_backup_scheduler()
         scheduler_started = True
 
-        logger.info("%s started successfully.", BOT_NAME)
+        logger.info(
+            "%s started successfully.",
+            BOT_NAME
+        )
 
         bot.infinity_polling(
             skip_pending=True,
@@ -214,14 +239,23 @@ if __name__ == "__main__":
         )
 
     except KeyboardInterrupt:
-        logger.info("Bot stopped manually.")
 
-    except Exception:
-        logger.exception("Bot stopped due to an error")
+        logger.info(
+            "Bot stopped manually."
+        )
+
+    except Exception as error:
+
+        logger.exception(
+            "Bot stopped due to an error: %s",
+            error
+        )
 
     finally:
 
         if scheduler_started:
             stop_backup_scheduler()
 
-        logger.info("Bot shutdown completed.")
+        logger.info(
+            "Bot shutdown completed."
+        )
