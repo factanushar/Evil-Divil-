@@ -16,19 +16,8 @@ def admin_main_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "🎯 Target Groups & Channels",
+            "🎯 Target Management",
             callback_data="admin_target_groups"
-        )
-    )
-
-    markup.add(
-        InlineKeyboardButton(
-            "📢 Required Channels",
-            callback_data="admin_channels"
-        ),
-        InlineKeyboardButton(
-            "👥 Required Groups",
-            callback_data="admin_groups"
         )
     )
 
@@ -45,7 +34,7 @@ def admin_main_keyboard():
             callback_data="admin_users"
         ),
         InlineKeyboardButton(
-            "🚫 Restricted Users",
+            "🚫 Restriction Management",
             callback_data="admin_restricted"
         )
     )
@@ -66,12 +55,8 @@ def admin_main_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "💾 Manual Backup",
+            "💾 Backup & Recovery",
             callback_data="admin_backup"
-        ),
-        InlineKeyboardButton(
-            "♻️ Manual Recovery",
-            callback_data="admin_recovery"
         )
     )
 
@@ -79,7 +64,7 @@ def admin_main_keyboard():
 
 
 # ==========================================
-# TARGET GROUPS & CHANNELS
+# TARGET MANAGEMENT
 # ==========================================
 
 def target_group_keyboard():
@@ -108,78 +93,6 @@ def target_group_keyboard():
         InlineKeyboardButton(
             "🗑 Remove Target",
             callback_data="remove_target_group"
-        )
-    )
-
-    markup.add(
-        InlineKeyboardButton(
-            "🔙 Main Menu",
-            callback_data="admin_home"
-        )
-    )
-
-    return markup
-
-
-# ==========================================
-# REQUIRED CHANNELS
-# ==========================================
-
-def channel_keyboard():
-
-    markup = InlineKeyboardMarkup(row_width=2)
-
-    markup.add(
-        InlineKeyboardButton(
-            "➕ Add Channel",
-            callback_data="add_channel"
-        ),
-        InlineKeyboardButton(
-            "📋 List Channels",
-            callback_data="list_channels"
-        )
-    )
-
-    markup.add(
-        InlineKeyboardButton(
-            "🗑 Remove Channel",
-            callback_data="remove_channel"
-        )
-    )
-
-    markup.add(
-        InlineKeyboardButton(
-            "🔙 Main Menu",
-            callback_data="admin_home"
-        )
-    )
-
-    return markup
-
-
-# ==========================================
-# REQUIRED GROUPS
-# ==========================================
-
-def required_group_keyboard():
-
-    markup = InlineKeyboardMarkup(row_width=2)
-
-    markup.add(
-        InlineKeyboardButton(
-            "➕ Add Group",
-            callback_data="add_required_group"
-        ),
-        InlineKeyboardButton(
-            "📋 List Groups",
-            callback_data="list_required_groups"
-        )
-    )
-
-    markup.add(
-        InlineKeyboardButton(
-            "🗑 Remove Group",
-            callback_data="remove_required_group"
         )
     )
 
@@ -266,7 +179,7 @@ def user_management_keyboard():
 
 
 # ==========================================
-# RESTRICTED USERS
+# RESTRICTION MANAGEMENT
 # ==========================================
 
 def restricted_users_keyboard():
@@ -275,9 +188,23 @@ def restricted_users_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "📋 Restricted List",
-            callback_data="list_restricted_users"
+            "🚫 Manual Restrict",
+            callback_data="manual_restrict"
         ),
+        InlineKeyboardButton(
+            "✅ Manual Unrestrict",
+            callback_data="manual_unrestrict"
+        )
+    )
+
+    markup.add(
+        InlineKeyboardButton(
+            "📋 Restricted Users",
+            callback_data="list_restricted_users"
+        )
+    )
+
+    markup.add(
         InlineKeyboardButton(
             "🔍 Search User",
             callback_data="search_restricted_user"
@@ -295,7 +222,7 @@ def restricted_users_keyboard():
 
 
 # ==========================================
-# BACKUP
+# BACKUP & RECOVERY
 # ==========================================
 
 def backup_keyboard():
@@ -304,8 +231,22 @@ def backup_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "💾 Create Backup Now",
+            "🔄 Automatic Backup Settings",
+            callback_data="auto_backup_settings"
+        )
+    )
+
+    markup.add(
+        InlineKeyboardButton(
+            "💾 Create Manual Backup",
             callback_data="create_backup"
+        )
+    )
+
+    markup.add(
+        InlineKeyboardButton(
+            "♻️ Manual Recovery",
+            callback_data="restore_database"
         )
     )
 
