@@ -23,7 +23,7 @@ from handlers.broadcast import register_broadcast_handlers
 # Target and Source management
 from handlers.groups import register_group_handlers
 from handlers.source_groups import register_source_group_handlers
-from handlers.verification import register_verification_handlers
+from handlers.verification import register_verification_handlers, send_verification_message
 
 # User management
 from handlers.user_management import register_user_management_handlers
@@ -142,13 +142,15 @@ def start_command(message):
             message.chat.type == "private"
         )
 
-        bot.send_message(
-            message.chat.id,
-            f"👋 Welcome to <b>{BOT_NAME}</b>!\n\n"
-            "Your membership verification assistant is ready.\n\n"
-            "Use the buttons provided in your target group "
-            "to complete membership verification."
-        )
+        if message.chat.type == "private" and len(message.text.split()) > 1 and message.text.split(maxsplit=1)[1].startswith("verify_"):
+            send_verification_message(bot, message.chat.id)
+        else:
+            bot.send_message(
+                message.chat.id,
+                f"👋 Welcome to <b>{BOT_NAME}</b>!\n\n"
+                "Your membership verification assistant is ready.\n\n"
+                "Use the verification link from your group to complete membership verification."
+            )
 
     except Exception as error:
 
