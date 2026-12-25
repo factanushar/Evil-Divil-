@@ -21,6 +21,39 @@ def is_admin(user_id):
 def register_source_group_handlers(bot):
 
     # --------------------------------------
+    # SOURCE GROUP TRACKING SUMMARY
+    # --------------------------------------
+
+    @bot.callback_query_handler(
+        func=lambda call: call.data == "source_group_stats"
+    )
+    def source_group_stats_callback(call):
+        if not is_admin(call.from_user.id):
+            bot.answer_callback_query(call.id, "⛔ Access Denied!", show_alert=True)
+            return
+
+        bot.answer_callback_query(call.id)
+        try:
+            groups = get_source_groups()
+            active_count = sum(1 for group in groups if group["status"] == "active")
+            text = (
+                "📊 <b>SOURCE GROUP TRACKING</b>\n\n"
+                f"• Total Source Groups: <b>{len(groups)}</b>\n"
+                f"• Active Source Groups: <b>{active_count}</b>\n\n"
+                "Source Groups are used to track new members who join after the bot is added. "
+                "Telegram does not provide a complete list of all existing group members."
+            )
+            bot.send_message(call.message.chat.id, text, parse_mode="HTML")
+        except Exception as error:
+            bot.send_message(
+                call.message.chat.id,
+                "❌ Tracking summary load nahi ho paayi.\n"
+                f"<code>{escape(str(error)[:350])}</code>",
+                parse_mode="HTML"
+            )
+
+
+    # --------------------------------------
     # ADD SOURCE GROUP
     # --------------------------------------
 
