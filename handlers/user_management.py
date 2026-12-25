@@ -7,11 +7,11 @@ from html import escape
 
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from configuration import MAIN_ADMIN_ID, DATABASE_FILE
+from configuration import MAIN_ADMIN_IDS, DATABASE_FILE
 
 
 def is_admin(user_id):
-    return user_id == MAIN_ADMIN_ID
+    return user_id in MAIN_ADMIN_IDS
 
 
 def get_connection():
