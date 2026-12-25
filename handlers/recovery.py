@@ -62,6 +62,8 @@ def register_recovery_handlers(bot):
         try:
             file_info = bot.get_file(document.file_id)
             data = bot.download_file(file_info.file_path)
+            if not data:
+                raise ValueError("Telegram returned an empty file.")
             upload_dir = os.path.join(os.path.dirname(os.path.abspath(DATABASE_FILE)), "uploaded_backups")
             os.makedirs(upload_dir, exist_ok=True)
             safe_name = f"upload_{message.from_user.id}_{document.file_unique_id}.db"
@@ -81,7 +83,8 @@ def register_recovery_handlers(bot):
                 "📥 <b>BACKUP FILE VALIDATED</b>\n\n"
                 f"File: <code>{escape(filename)}</code>\n"
                 f"Size: {len(data) / (1024 * 1024):.2f} MB\n\n"
-                "Confirm to prepare restore. A safety backup will be created first; the bot must restart to apply it.",
+                "Confirm to prepare restore. Your current database will be backed up first.\n"
+                "After confirmation, restart the bot once to apply the uploaded database.",
                 reply_markup=markup, parse_mode="HTML"
             )
         except Exception as error:
