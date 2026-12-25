@@ -5,6 +5,7 @@
 
 import logging
 import sqlite3
+import threading
 
 from html import escape
 
@@ -298,8 +299,43 @@ def has_started_private_chat(user_id):
         conn.close()
 
 
+def auto_release_source_restriction(bot, source_group_id, user_id):
+    """Release the temporary restriction after 10 seconds if still unverified."""
+    try:
+        if all(
+            check_channel_membership(bot, user_id, channel["group_id"])
+            for channel in get_compulsory_channels()
+        ):
+            return
+
+        ensure_source_status_table()
+        conn = get_connection()
+        try:
+            row = conn.execute(
+                "SELECT verification_status, restriction_status "
+                "FROM source_group_user_status WHERE user_id=? AND source_group_id=?",
+                (user_id, source_group_id)
+            ).fetchone()
+        finally:
+            conn.close()
+
+        # A successful verification may have happened during the 10-second wait.
+        if not row or row["verification_status"] != "pending" or row["restriction_status"] != "restricted":
+            return
+
+        bot.restrict_chat_member(
+            source_group_id,
+            user_id,
+            permissions=unrestricted_permissions()
+        )
+        set_source_user_status(user_id, source_group_id, "pending", "unrestricted")
+        logger.info("Temporary source restriction released for user %s in %s", user_id, source_group_id)
+    except Exception:
+        logger.exception("Could not release temporary source restriction")
+
+
 def restrict_source_user(bot, source_group_id, user, message=None):
-    """Delete unverified messages, restrict the sender, and notify them once."""
+    """Delete unverified messages and apply a 10-second restriction each time."""
     channels = get_compulsory_channels()
     if not channels:
         return
@@ -307,8 +343,7 @@ def restrict_source_user(bot, source_group_id, user, message=None):
     if all(check_channel_membership(bot, user.id, ch["group_id"]) for ch in channels):
         return
 
-    # Remove every message sent before verification, including messages sent
-    # after the member has already been restricted.
+    # Delete every unverified message, even during a repeated restriction cycle.
     if message is not None:
         try:
             bot.delete_message(source_group_id, message.message_id)
@@ -320,29 +355,42 @@ def restrict_source_user(bot, source_group_id, user, message=None):
                 exc_info=True
             )
 
-    # Avoid repeated warning spam once the user is already restricted.
     ensure_source_status_table()
     conn = get_connection()
     try:
         row = conn.execute(
-            "SELECT restriction_status FROM source_group_user_status WHERE user_id=? AND source_group_id=?",
+            "SELECT verification_status, restriction_status FROM source_group_user_status "
+            "WHERE user_id=? AND source_group_id=?",
             (user.id, source_group_id)
         ).fetchone()
     finally:
         conn.close()
 
-    if row and row["restriction_status"] == "restricted":
+    # Don't restart the timer or spam warnings while an active 10-second
+    # restriction is already in place.
+    if row and row["verification_status"] == "pending" and row["restriction_status"] == "restricted":
         return
 
     try:
-        bot.restrict_chat_member(source_group_id, user.id, permissions=restricted_permissions())
+        bot.restrict_chat_member(
+            source_group_id,
+            user.id,
+            permissions=restricted_permissions()
+        )
         set_source_user_status(user.id, source_group_id, "pending", "restricted")
     except Exception:
         logger.exception("Could not restrict unverified source-group member")
         return
 
-    # Users who have already started the bot can receive a private notification.
-    # Telegram does not allow the bot to initiate a DM before the user starts it.
+    timer = threading.Timer(
+        10.0,
+        auto_release_source_restriction,
+        args=(bot, source_group_id, user.id)
+    )
+    timer.daemon = True
+    timer.start()
+
+    # DM only users who have previously started the bot.
     if has_started_private_chat(user.id):
         try:
             send_verification_message(bot, user.id, user.id)
@@ -351,17 +399,28 @@ def restrict_source_user(bot, source_group_id, user, message=None):
 
     link = source_verification_link(bot, source_group_id)
     markup = InlineKeyboardMarkup(row_width=1)
-    markup.add(InlineKeyboardButton("🔴 VERIFY TO SEND MESSAGES", url=link, style="danger"))
-    display_name = escape(user.first_name or "Member")
+    markup.add(InlineKeyboardButton(
+        "✅ VERIFY TO SEND MESSAGES", url=link, style="success"
+    ))
+    display_name = escape(user.username and f"@{user.username}" or user.first_name or "Member")
     mention = f'<a href="tg://user?id={user.id}">{display_name}</a>'
     try:
-        bot.send_message(
+        notice = bot.send_message(
             source_group_id,
-            f"⚠️ {mention}, your message was removed.\n"
-            "<i>Join all required channels and verify to restore messaging access.</i>",
+            f"📢 <b>MESSAGE REMOVED — VERIFICATION REQUIRED</b>\n\n"
+            f"<b>{mention}</b>, your message was removed.\n"
+            "<b>Join all required channels and verify to restore messaging access.</b>",
             reply_markup=markup,
             parse_mode="HTML"
         )
+        # Keep the notice temporary too; the next unverified message will
+        # trigger a fresh notice and another 10-second restriction.
+        notice_timer = threading.Timer(
+            10.0,
+            lambda: bot.delete_message(source_group_id, notice.message_id)
+        )
+        notice_timer.daemon = True
+        notice_timer.start()
     except Exception:
         logger.exception("Could not send source-group verification notice")
 
