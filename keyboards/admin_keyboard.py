@@ -231,13 +231,6 @@ def backup_keyboard():
 
     markup.add(
         InlineKeyboardButton(
-            "🔄 Automatic Backup Settings",
-            callback_data="auto_backup_settings"
-        )
-    )
-
-    markup.add(
-        InlineKeyboardButton(
             "💾 Create Manual Backup",
             callback_data="create_backup"
         )
