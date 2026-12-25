@@ -5,18 +5,17 @@
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 from html import escape
 
-from configuration import MAIN_ADMIN_ID
+from configuration import MAIN_ADMIN_IDS
 
 from database.database import (
     add_source_group,
     get_source_groups,
-    remove_source_group,
-    save_user
+    remove_source_group
 )
 
 
 def is_admin(user_id):
-    return user_id == MAIN_ADMIN_ID
+    return user_id in MAIN_ADMIN_IDS
 
 
 def register_source_group_handlers(bot):
@@ -48,10 +47,7 @@ def register_source_group_handlers(bot):
             "Make sure the bot is added to that group."
         )
 
-        bot.register_next_step_handler(
-            msg,
-            process_add_source
-        )
+        bot.register_next_step_handler(msg, process_add_source)
 
     def process_add_source(message):
 
@@ -60,7 +56,6 @@ def register_source_group_handlers(bot):
 
         try:
             group_id = int(message.text.strip())
-
             chat = bot.get_chat(group_id)
 
             if chat.type not in ["group", "supergroup"]:
@@ -215,44 +210,4 @@ def register_source_group_handlers(bot):
             bot.send_message(
                 call.message.chat.id,
                 f"<code>{escape(str(error)[:300])}</code>"
-            )
-
-    # --------------------------------------
-    # TRACK NEW MEMBERS
-    # --------------------------------------
-
-    @bot.message_handler(
-        content_types=["new_chat_members"]
-    )
-    def track_new_members(message):
-
-        try:
-            source_group_id = message.chat.id
-
-            source_groups = get_source_groups()
-
-            registered_ids = [
-                group["group_id"]
-                for group in source_groups
-            ]
-
-            if source_group_id not in registered_ids:
-                return
-
-            for member in message.new_chat_members:
-
-                if member.is_bot:
-                    continue
-
-                save_user(
-                    member.id,
-                    member.first_name,
-                    member.username,
-                    member.is_bot
-                )
-
-        except Exception as error:
-            print(
-                "Source Group Tracking Error:",
-                error
             )
