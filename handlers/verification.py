@@ -177,8 +177,10 @@ def get_verification_keyboard(channels):
     for channel in channels:
         username = channel["username"]
         channel_name = channel["group_name"]
-        if username:
+        link = channel["invite_link"] if "invite_link" in channel.keys() else ""
+        if not link and username:
             link = f"https://t.me/{username.lstrip('@')}"
+        if link:
             markup.add(InlineKeyboardButton(
                 f"➕ JOIN {channel_name}", url=link, style="success"
             ))
