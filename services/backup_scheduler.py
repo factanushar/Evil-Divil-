@@ -9,7 +9,8 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from configuration import (
     BACKUP_TIME,
-    BACKUP_TIMEZONE
+    BACKUP_TIMEZONE,
+    MAIN_ADMIN_IDS
 )
 
 from services.backup_service import create_backup
@@ -18,6 +19,7 @@ from services.backup_service import create_backup
 logger = logging.getLogger(__name__)
 
 scheduler = None
+_bot = None
 
 
 def automatic_backup():
@@ -32,15 +34,37 @@ def automatic_backup():
             backup["file_name"]
         )
 
+        # Deliver the finished .db file to the configured main admins.
+        if _bot is not None:
+            for admin_id in MAIN_ADMIN_IDS:
+                try:
+                    with open(backup["file_path"], "rb") as backup_file:
+                        _bot.send_document(
+                            admin_id,
+                            backup_file,
+                            caption=(
+                                "\u2705 <b>Daily Automatic Backup</b>\n"
+                                f"<code>{backup['file_name']}</code>"
+                            ),
+                            parse_mode="HTML"
+                        )
+                except Exception:
+                    logger.exception(
+                        "Could not send automatic backup to admin %s",
+                        admin_id
+                    )
+
     except Exception:
         logger.exception(
             "Automatic database backup failed."
         )
 
 
-def start_backup_scheduler():
+def start_backup_scheduler(bot=None):
 
-    global scheduler
+    global scheduler, _bot
+    if bot is not None:
+        _bot = bot
 
     if scheduler and scheduler.running:
         logger.info("Backup scheduler is already running.")
