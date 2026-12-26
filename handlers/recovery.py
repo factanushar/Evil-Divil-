@@ -167,9 +167,28 @@ def register_recovery_handlers(bot):
             ]
 
             if not backups:
+                markup = InlineKeyboardMarkup(row_width=1)
+                markup.add(
+                    InlineKeyboardButton(
+                        "📤 Upload Backup File",
+                        callback_data="upload_backup_help"
+                    )
+                )
+                markup.add(
+                    InlineKeyboardButton(
+                        "🔙 Admin Panel",
+                        callback_data="admin_home"
+                    )
+                )
                 bot.send_message(
                     call.message.chat.id,
-                    "📭 No valid database backup available."
+                    "📭 <b>NO SAVED BACKUPS FOUND</b>\n\n"
+                    "Aapke paas agar database backup file hai, toh neeche button press karein "
+                    "aur apni <code>.db</code>, <code>.sqlite</code> ya <code>.sqlite3</code> file "
+                    "isi private chat mein upload karein.\n\n"
+                    "File validate hone ke baad Confirm Restore ka option milega.",
+                    reply_markup=markup,
+                    parse_mode="HTML"
                 )
                 return
 
@@ -186,6 +205,12 @@ def register_recovery_handlers(bot):
                     )
                 )
 
+            markup.add(
+                InlineKeyboardButton(
+                    "📤 Upload Backup File",
+                    callback_data="upload_backup_help"
+                )
+            )
             markup.add(
                 InlineKeyboardButton(
                     "🔙 Admin Panel",
@@ -209,6 +234,34 @@ def register_recovery_handlers(bot):
                 call.message.chat.id,
                 "❌ Unable to load backup list."
             )
+
+    # --------------------------------------
+    # UPLOAD BACKUP HELP
+    # --------------------------------------
+
+    @bot.callback_query_handler(
+        func=lambda call: call.data == "upload_backup_help"
+    )
+    def upload_backup_help(call):
+
+        if not is_admin(call.from_user.id):
+            bot.answer_callback_query(
+                call.id,
+                "Access Denied!",
+                show_alert=True
+            )
+            return
+
+        bot.answer_callback_query(call.id)
+        bot.send_message(
+            call.message.chat.id,
+            "📤 <b>UPLOAD DATABASE BACKUP</b>\n\n"
+            "Ab apni backup file isi private chat mein Document ke roop mein bhejein.\n"
+            "Supported formats: <code>.db</code>, <code>.sqlite</code>, <code>.sqlite3</code>\n\n"
+            "Upload ke baad bot file validate karega aur aapko <b>Confirm Restore</b> button dega.\n"
+            "Current database ka safety backup restore se pehle automatically banega.",
+            parse_mode="HTML"
+        )
 
     # --------------------------------------
     # SELECT BACKUP
