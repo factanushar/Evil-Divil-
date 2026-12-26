@@ -7,7 +7,8 @@ import logging
 import time
 import threading
 
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import InlineKeyboardMarkup
+from keyboards.button_styles import InlineKeyboardButton
 
 from configuration import MAIN_ADMIN_IDS
 
