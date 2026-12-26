@@ -665,6 +665,13 @@ def register_verification_handlers(bot):
     )
     def source_group_message_handler(message):
         try:
+            # Linked-channel posts arrive in the discussion group as automatic
+            # forwards. They are channel content, not member messages: never
+            # delete them or run force-join checks on them (keeps comment links).
+            if getattr(message, "is_automatic_forward", False):
+                return
+            if getattr(message, "sender_chat", None) is not None:
+                return
             if not message.from_user or message.from_user.is_bot:
                 return
             source_ids = {g["group_id"] for g in get_source_groups() if g["status"] == "active"}
