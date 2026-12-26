@@ -227,7 +227,7 @@ if __name__ == "__main__":
 
         bot.remove_webhook()
 
-        start_backup_scheduler()
+        start_backup_scheduler(bot)
         scheduler_started = True
 
         logger.info(
