@@ -7,7 +7,8 @@ import os
 import logging
 from html import escape
 
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import InlineKeyboardMarkup
+from keyboards.button_styles import InlineKeyboardButton
 
 from configuration import MAIN_ADMIN_IDS
 from services.recovery_service import restore_database_now, validate_backup
