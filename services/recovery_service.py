@@ -124,3 +124,15 @@ def restore_database_now(backup_path):
                 os.remove(staged_path)
             except OSError:
                 logger.exception("Could not remove temporary restore file.")
+
+
+def apply_pending_restore():
+    """Backward-compatible startup hook.
+
+    Current recovery uploads are restored immediately by restore_database_now().
+    Keep this function because main.py imports it during startup. Legacy pending
+    restore marker files are deliberately left untouched rather than applying an
+    unexpected older restore over the active database.
+    """
+    logger.info("Immediate-restore mode enabled; no startup restore will be applied.")
+    return False
