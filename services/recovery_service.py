@@ -84,10 +84,40 @@ def restore_database(backup_path):
     if selected_backup == active_database:
         raise ValueError("Cannot restore active database.")
 
+    # Make restore confirmation idempotent. If a previous confirmation already
+    # staged a valid database, reuse that pending restore instead of failing
+    # with "Another database restore is already pending".
     if os.path.exists(PENDING_RESTORE_FILE):
-        raise RuntimeError(
-            "Another database restore is already pending."
-        )
+        try:
+            with open(PENDING_RESTORE_FILE, "r", encoding="utf-8") as file:
+                existing_pending = json.load(file)
+
+            existing_staged = os.path.abspath(
+                existing_pending.get("staged_path", "")
+            )
+            if existing_staged and os.path.isfile(existing_staged):
+                validate_backup(existing_staged)
+                logger.info(
+                    "A valid database restore is already pending; reusing it."
+                )
+                return {
+                    "status": "pending",
+                    "safety_backup": existing_pending.get("safety_backup", "Already created"),
+                    "source_backup": existing_pending.get("source_backup", os.path.basename(existing_staged)),
+                    "already_pending": True
+                }
+
+            raise ValueError("Pending restore marker points to a missing staged database.")
+
+        except Exception as error:
+            # Preserve the old marker for diagnosis; do not silently delete it.
+            stale_marker = PENDING_RESTORE_FILE + ".stale_" + uuid.uuid4().hex[:8]
+            os.replace(PENDING_RESTORE_FILE, stale_marker)
+            logger.warning(
+                "Invalid pending restore marker moved to %s: %s",
+                stale_marker,
+                error
+            )
 
     validate_backup(selected_backup)
 
