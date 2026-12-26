@@ -2,7 +2,8 @@
 # REQUIRED GROUP MANAGEMENT
 # ==========================================
 
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import InlineKeyboardMarkup
+from keyboards.button_styles import InlineKeyboardButton
 from html import escape
 
 from configuration import MAIN_ADMIN_ID
