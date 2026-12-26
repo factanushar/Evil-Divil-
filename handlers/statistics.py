@@ -7,7 +7,8 @@ from html import escape
 
 from configuration import MAIN_ADMIN_IDS
 from database.database import get_database_statistics
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import InlineKeyboardMarkup
+from keyboards.button_styles import InlineKeyboardButton
 
 logger = logging.getLogger(__name__)
 
