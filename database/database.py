@@ -61,7 +61,8 @@ def init_database():
             added_by INTEGER,
             status TEXT DEFAULT 'active',
             created_at TEXT,
-            chat_type TEXT DEFAULT 'supergroup'
+            chat_type TEXT DEFAULT 'supergroup',
+            invite_link TEXT DEFAULT ''
         )
     """)
 
@@ -73,10 +74,15 @@ def init_database():
     ]
 
     if "chat_type" not in target_columns:
-
         cursor.execute("""
             ALTER TABLE target_groups
             ADD COLUMN chat_type TEXT DEFAULT 'supergroup'
+        """)
+
+    if "invite_link" not in target_columns:
+        cursor.execute("""
+            ALTER TABLE target_groups
+            ADD COLUMN invite_link TEXT DEFAULT ''
         """)
 
     # ======================================
@@ -411,44 +417,34 @@ def add_target_chat(
     chat_name,
     username=None,
     added_by=None,
-    chat_type="supergroup"
+    chat_type="supergroup",
+    invite_link=None
 ):
 
     if chat_type not in ("group", "supergroup", "channel"):
         raise ValueError("Invalid target chat type.")
 
     conn = get_connection()
-
     conn.execute("""
         INSERT INTO target_groups (
-            group_id,
-            group_name,
-            username,
-            added_by,
-            status,
-            created_at,
-            chat_type
+            group_id, group_name, username, added_by, status,
+            created_at, chat_type, invite_link
         )
-        VALUES (?, ?, ?, ?, 'active', ?, ?)
-
-        ON CONFLICT(group_id)
-        DO UPDATE SET
+        VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
+        ON CONFLICT(group_id) DO UPDATE SET
             group_name = excluded.group_name,
             username = excluded.username,
             added_by = excluded.added_by,
             status = 'active',
-            chat_type = excluded.chat_type
+            chat_type = excluded.chat_type,
+            invite_link = excluded.invite_link
     """, (
-        chat_id,
-        chat_name,
-        username,
-        added_by,
-        current_time(),
-        chat_type
+        chat_id, chat_name, username, added_by, current_time(),
+        chat_type, invite_link or (f"https://t.me/{username}" if username else "")
     ))
-
     conn.commit()
     conn.close()
+
 
 
 def add_target_group(
@@ -605,15 +601,15 @@ def get_required_channels(target_group_id):
     return rows
 
 
-def remove_required_channel(channel_id, target_group_id):
+def remove_required_channel(channel_id, target_group_id=None):
 
     conn = get_connection()
 
     conn.execute("""
         DELETE FROM required_channels
-        WHERE channel_id = ?
-        AND target_group_id = ?
-    """, (channel_id, target_group_id))
+        WHERE id = ?
+        AND (? IS NULL OR target_group_id = ?)
+    """, (channel_id, target_group_id, target_group_id))
 
     conn.commit()
     conn.close()
@@ -674,15 +670,15 @@ def get_required_groups(target_group_id):
     return rows
 
 
-def remove_required_group(required_group_id, target_group_id):
+def remove_required_group(required_group_id, target_group_id=None):
 
     conn = get_connection()
 
     conn.execute("""
         DELETE FROM required_groups
-        WHERE required_group_id = ?
-        AND target_group_id = ?
-    """, (required_group_id, target_group_id))
+        WHERE id = ?
+        AND (? IS NULL OR target_group_id = ?)
+    """, (required_group_id, target_group_id, target_group_id))
 
     conn.commit()
     conn.close()
