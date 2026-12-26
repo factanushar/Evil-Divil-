@@ -3,7 +3,8 @@
 # USER KEYBOARDS
 # ==========================================
 
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import InlineKeyboardMarkup
+from keyboards.button_styles import InlineKeyboardButton
 
 
 # ==========================================
