@@ -17,7 +17,8 @@ def verification_keyboard():
     markup.add(
         InlineKeyboardButton(
             "🔐 VERIFY NOW",
-            callback_data="verify_membership"
+            callback_data="verify_membership",
+            style="success"
         )
     )
 
@@ -93,7 +94,8 @@ def complete_join_keyboard(channels, groups):
     markup.add(
         InlineKeyboardButton(
             "✅ VERIFY MEMBERSHIP",
-            callback_data="verify_membership"
+            callback_data="verify_membership",
+            style="success"
         )
     )
 
