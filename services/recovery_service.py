@@ -43,10 +43,12 @@ def validate_backup(backup_path):
                 + ", ".join(sorted(missing))
             )
 
+        # Only require stable core columns here. Older backups may not yet have
+        # columns introduced by later bot versions; init_database() migrates them.
         required_columns = {
-            "target_groups": {"group_id"},
+            "target_groups": {"group_id", "group_name"},
             "source_groups": {"group_id"},
-            "users": {"user_id", "is_bot", "private_chat_started"},
+            "users": {"user_id"},
         }
         for table, expected in required_columns.items():
             actual = {
@@ -109,7 +111,20 @@ def restore_database_now(backup_path):
         os.replace(staged_path, active_database)
         staged_path = None
 
-        logger.info("Database restored immediately from %s", selected_backup)
+        # Apply all current schema migrations immediately. This prevents a
+        # restored older backup from appearing successful but breaking handlers.
+        try:
+            from database.database import init_database
+            init_database()
+        except Exception:
+            logger.exception("Restored database migration failed; rolling back.")
+            rollback_path = safety_backup["file_path"]
+            rollback_stage = active_database + ".rollback.tmp"
+            shutil.copy2(rollback_path, rollback_stage)
+            os.replace(rollback_stage, active_database)
+            raise
+
+        logger.info("Database restored and migrated immediately from %s", selected_backup)
         return {
             "status": "restored",
             "safety_backup": safety_backup["file_name"],
