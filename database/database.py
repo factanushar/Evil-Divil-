@@ -85,6 +85,19 @@ def init_database():
             ADD COLUMN invite_link TEXT DEFAULT ''
         """)
 
+    target_migrations = {
+        "group_name": "TEXT",
+        "username": "TEXT",
+        "added_by": "INTEGER",
+        "status": "TEXT DEFAULT 'active'",
+        "created_at": "TEXT",
+    }
+    for column_name, column_type in target_migrations.items():
+        if column_name not in target_columns:
+            cursor.execute(
+                f"ALTER TABLE target_groups ADD COLUMN {column_name} {column_type}"
+            )
+
     # ======================================
     # REQUIRED CHANNELS (LEGACY TABLE)
     # ======================================
@@ -147,6 +160,23 @@ def init_database():
         )
     """)
 
+    source_columns = {
+        row["name"] for row in cursor.execute("PRAGMA table_info(source_groups)").fetchall()
+    }
+    source_migrations = {
+        "group_name": "TEXT",
+        "username": "TEXT",
+        "added_by": "INTEGER",
+        "target_group_id": "INTEGER",
+        "status": "TEXT DEFAULT 'active'",
+        "created_at": "TEXT",
+    }
+    for column_name, column_type in source_migrations.items():
+        if column_name not in source_columns:
+            cursor.execute(
+                f"ALTER TABLE source_groups ADD COLUMN {column_name} {column_type}"
+            )
+
     # ======================================
     # USERS
     # ======================================
@@ -163,19 +193,25 @@ def init_database():
         )
     """)
 
-    user_columns = [
+    user_columns = {
         row["name"]
-        for row in cursor.execute(
-            "PRAGMA table_info(users)"
-        ).fetchall()
-    ]
-
-    if "private_chat_started" not in user_columns:
-
-        cursor.execute("""
-            ALTER TABLE users
-            ADD COLUMN private_chat_started INTEGER DEFAULT 0
-        """)
+        for row in cursor.execute("PRAGMA table_info(users)").fetchall()
+    }
+    # Recovery may load backups created by older bot versions. Migrate every
+    # column used by current handlers before creating indexes or querying users.
+    user_migrations = {
+        "first_name": "TEXT",
+        "username": "TEXT",
+        "is_bot": "INTEGER DEFAULT 0",
+        "private_chat_started": "INTEGER DEFAULT 0",
+        "created_at": "TEXT",
+        "updated_at": "TEXT",
+    }
+    for column_name, column_type in user_migrations.items():
+        if column_name not in user_columns:
+            cursor.execute(
+                f"ALTER TABLE users ADD COLUMN {column_name} {column_type}"
+            )
 
     # ======================================
     # USER GROUP STATUS
