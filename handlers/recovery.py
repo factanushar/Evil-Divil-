@@ -81,8 +81,10 @@ def register_recovery_handlers(bot):
             bot.edit_message_text(
                 "✅ <b>DATABASE RESTORED SUCCESSFULLY</b>\n\n"
                 f"📁 Restored File: <code>{escape(filename)}</code>\n"
-                f"🛡 Safety Backup: <code>{escape(result['safety_backup'])}</code>\n\n"
-                "Aapka purana database restore ho gaya hai. Bot ko restart karne ki zaroorat nahi hai.",
+                f"🛡 Safety Backup: <code>{escape(result['safety_backup'])}</code>\n"
+                f"📊 Verified Tables: <b>{result.get('verified_tables', 0)}</b>\n"
+                f"🧾 Restored Rows: <b>{result.get('restored_rows', 0)}</b>\n\n"
+                "Live database mein restore aur data verification complete ho gaya hai.",
                 status.chat.id,
                 status.message_id,
                 parse_mode="HTML"
