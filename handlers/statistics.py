@@ -52,14 +52,19 @@ def register_statistics_handlers(bot):
 
         try:
             stats = get_database_statistics()
-            bot.edit_message_text(
-                build_statistics_text(stats),
-                call.message.chat.id,
-                call.message.message_id,
-                reply_markup=statistics_keyboard(),
-                parse_mode="HTML"
-            )
-            bot.answer_callback_query(call.id, "📊 Statistics Updated!")
+            try:
+                bot.edit_message_text(
+                    build_statistics_text(stats),
+                    call.message.chat.id,
+                    call.message.message_id,
+                    reply_markup=statistics_keyboard(),
+                    parse_mode="HTML"
+                )
+            except Exception as edit_error:
+                # Telegram raises this when Refresh is pressed but values did not change.
+                if "message is not modified" not in str(edit_error).lower():
+                    raise
+            bot.answer_callback_query(call.id, "📊 Statistics refreshed!")
         except Exception as error:
             logger.exception("Statistics refresh failed")
             bot.answer_callback_query(call.id, "Unable to refresh statistics.", show_alert=True)
