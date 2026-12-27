@@ -69,8 +69,51 @@ def validate_backup(backup_path):
     return True
 
 
+def _remove_sqlite_sidecars(database_path):
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = database_path + suffix
+        if os.path.exists(sidecar):
+            os.remove(sidecar)
+
+
+def _copy_sqlite_database(source_path, destination_path):
+    """Copy a consistent SQLite snapshot, including committed WAL content."""
+    source = sqlite3.connect(source_path, timeout=30)
+    destination = sqlite3.connect(destination_path, timeout=30)
+    try:
+        source.backup(destination, pages=256, sleep=0.05)
+        destination.commit()
+        check = destination.execute("PRAGMA integrity_check").fetchone()
+        if not check or check[0] != "ok":
+            raise RuntimeError("Staged database integrity verification failed.")
+    finally:
+        destination.close()
+        source.close()
+
+
+def _verify_active_database(database_path):
+    conn = sqlite3.connect(database_path, timeout=30)
+    try:
+        result = conn.execute("PRAGMA integrity_check").fetchone()
+        if not result or result[0] != "ok":
+            raise RuntimeError("Restored database failed its final integrity check.")
+        required = {"target_groups", "source_groups", "users", "backup_records"}
+        present = {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        missing = required - present
+        if missing:
+            raise RuntimeError(
+                "Restored database is missing required tables: " + ", ".join(sorted(missing))
+            )
+    finally:
+        conn.close()
+
+
 def restore_database_now(backup_path):
-    """Safely restore an uploaded backup immediately, without a restart."""
+    """Restore an uploaded backup and verify the live database before success."""
     active_database = os.path.abspath(DATABASE_FILE)
     selected_backup = os.path.abspath(backup_path)
 
@@ -80,65 +123,71 @@ def restore_database_now(backup_path):
     validate_backup(selected_backup)
     os.makedirs(os.path.dirname(active_database) or ".", exist_ok=True)
 
-    # Keep a recoverable copy of the database currently in use.
+    # Preserve the currently running database before touching the active file.
     safety_backup = create_backup("pre_restore")
-
     staged_path = None
+    rollback_stage = None
+    replaced = False
+
     try:
         fd, staged_path = tempfile.mkstemp(
             prefix="forcejoin_restore_", suffix=".db",
             dir=os.path.dirname(active_database) or "."
         )
         os.close(fd)
-        shutil.copy2(selected_backup, staged_path)
+        _copy_sqlite_database(selected_backup, staged_path)
         validate_backup(staged_path)
 
-        # Flush any committed WAL data before replacing the main DB file.
+        # Flush live WAL pages before swapping the main database file.
         if os.path.isfile(active_database):
-            conn = sqlite3.connect(active_database, timeout=30)
+            live = sqlite3.connect(active_database, timeout=30)
             try:
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                checkpoint = live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if checkpoint and checkpoint[0] != 0:
+                    raise RuntimeError("Active database is busy; WAL checkpoint could not complete.")
             finally:
-                conn.close()
+                live.close()
 
-        # Remove SQLite sidecars so they cannot be replayed against the restored DB.
-        for suffix in ("-wal", "-shm", "-journal"):
-            sidecar = active_database + suffix
-            if os.path.exists(sidecar):
-                os.remove(sidecar)
-
-        # Atomic replacement: the bot does not need a manual stop/restart.
+        _remove_sqlite_sidecars(active_database)
         os.replace(staged_path, active_database)
         staged_path = None
+        replaced = True
 
-        # Apply all current schema migrations immediately. This prevents a
-        # restored older backup from appearing successful but breaking handlers.
-        try:
-            from database.database import init_database
-            init_database()
-        except Exception:
-            logger.exception("Restored database migration failed; rolling back.")
-            rollback_path = safety_backup["file_path"]
-            rollback_stage = active_database + ".rollback.tmp"
-            shutil.copy2(rollback_path, rollback_stage)
-            os.replace(rollback_stage, active_database)
-            raise
+        # Migrate older backups, then verify the actual live file—not just the upload.
+        from database.database import init_database
+        init_database()
+        _verify_active_database(active_database)
 
-        logger.info("Database restored and migrated immediately from %s", selected_backup)
+        logger.info("Database restored and verified from %s", selected_backup)
         return {
             "status": "restored",
             "safety_backup": safety_backup["file_name"],
             "source_backup": os.path.basename(selected_backup),
         }
+
     except Exception:
-        logger.exception("Immediate database restore failed.")
+        logger.exception("Immediate database restore failed; attempting rollback.")
+        if replaced:
+            try:
+                rollback_stage = active_database + ".rollback.tmp"
+                _copy_sqlite_database(safety_backup["file_path"], rollback_stage)
+                _remove_sqlite_sidecars(active_database)
+                os.replace(rollback_stage, active_database)
+                rollback_stage = None
+                from database.database import init_database
+                init_database()
+                _verify_active_database(active_database)
+                logger.info("Original database restored from safety backup.")
+            except Exception:
+                logger.exception("CRITICAL: automatic database rollback failed.")
         raise
     finally:
-        if staged_path and os.path.exists(staged_path):
-            try:
-                os.remove(staged_path)
-            except OSError:
-                logger.exception("Could not remove temporary restore file.")
+        for temporary_path in (staged_path, rollback_stage):
+            if temporary_path and os.path.exists(temporary_path):
+                try:
+                    os.remove(temporary_path)
+                except OSError:
+                    logger.exception("Could not remove temporary restore file: %s", temporary_path)
 
 
 def apply_pending_restore():
