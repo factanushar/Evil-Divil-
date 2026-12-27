@@ -112,8 +112,53 @@ def _verify_active_database(database_path):
         conn.close()
 
 
+def _restore_into_existing_database(source_path, destination_path):
+    """Restore into the existing SQLite file instead of swapping its inode.
+
+    Keeping the active file in place avoids stale handles pointing at the old
+    database after os.replace(), and SQLite's backup API copies committed WAL
+    content consistently.
+    """
+    source = sqlite3.connect(
+        f"file:{os.path.abspath(source_path)}?mode=ro", uri=True, timeout=60
+    )
+    destination = sqlite3.connect(destination_path, timeout=60)
+    try:
+        source.execute("PRAGMA busy_timeout=60000")
+        destination.execute("PRAGMA busy_timeout=60000")
+        source.backup(destination, pages=256, sleep=0.1)
+        destination.commit()
+        check = destination.execute("PRAGMA integrity_check").fetchone()
+        if not check or check[0] != "ok":
+            raise RuntimeError("Restored database failed SQLite integrity_check.")
+        fk_errors = destination.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_errors:
+            raise RuntimeError(
+                f"Restored database has {len(fk_errors)} foreign-key integrity error(s)."
+            )
+    finally:
+        destination.close()
+        source.close()
+
+
+def _table_row_counts(database_path):
+    conn = sqlite3.connect(database_path, timeout=30)
+    try:
+        tables = [
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        ]
+        return {
+            table: conn.execute(f' SELECT COUNT(*) FROM "{table.replace(chr(34), chr(34)*2)}"').fetchone()[0]
+            for table in tables
+        }
+    finally:
+        conn.close()
+
+
 def restore_database_now(backup_path):
-    """Restore an uploaded backup and verify the live database before success."""
+    """Restore the uploaded backup into the live DB and verify restored rows."""
     active_database = os.path.abspath(DATABASE_FILE)
     selected_backup = os.path.abspath(backup_path)
 
@@ -122,72 +167,58 @@ def restore_database_now(backup_path):
 
     validate_backup(selected_backup)
     os.makedirs(os.path.dirname(active_database) or ".", exist_ok=True)
+    if not os.path.isfile(active_database):
+        # Create an empty SQLite file; init_database creates the current schema.
+        from database.database import init_database
+        init_database()
 
-    # Preserve the currently running database before touching the active file.
+    # Capture expected table counts from the exact uploaded file before restore.
+    expected_counts = _table_row_counts(selected_backup)
     safety_backup = create_backup("pre_restore")
-    staged_path = None
-    rollback_stage = None
-    replaced = False
 
     try:
-        fd, staged_path = tempfile.mkstemp(
-            prefix="forcejoin_restore_", suffix=".db",
-            dir=os.path.dirname(active_database) or "."
-        )
-        os.close(fd)
-        _copy_sqlite_database(selected_backup, staged_path)
-        validate_backup(staged_path)
+        _restore_into_existing_database(selected_backup, active_database)
 
-        # Flush live WAL pages before swapping the main database file.
-        if os.path.isfile(active_database):
-            live = sqlite3.connect(active_database, timeout=30)
-            try:
-                checkpoint = live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-                if checkpoint and checkpoint[0] != 0:
-                    raise RuntimeError("Active database is busy; WAL checkpoint could not complete.")
-            finally:
-                live.close()
-
-        _remove_sqlite_sidecars(active_database)
-        os.replace(staged_path, active_database)
-        staged_path = None
-        replaced = True
-
-        # Migrate older backups, then verify the actual live file—not just the upload.
+        # Migrate older backups, then validate the actual configured live DB path.
         from database.database import init_database
         init_database()
         _verify_active_database(active_database)
 
-        logger.info("Database restored and verified from %s", selected_backup)
+        actual_counts = _table_row_counts(active_database)
+        mismatches = {
+            table: (count, actual_counts.get(table))
+            for table, count in expected_counts.items()
+            if actual_counts.get(table) != count
+        }
+        if mismatches:
+            raise RuntimeError(
+                "Restored data verification failed (table row counts differ): "
+                + ", ".join(
+                    f"{table}: expected {expected}, found {actual}"
+                    for table, (expected, actual) in mismatches.items()
+                )
+            )
+
+        logger.info("Database restored and row-count verified from %s", selected_backup)
         return {
             "status": "restored",
             "safety_backup": safety_backup["file_name"],
             "source_backup": os.path.basename(selected_backup),
+            "verified_tables": len(expected_counts),
+            "restored_rows": sum(expected_counts.values()),
         }
 
     except Exception:
-        logger.exception("Immediate database restore failed; attempting rollback.")
-        if replaced:
-            try:
-                rollback_stage = active_database + ".rollback.tmp"
-                _copy_sqlite_database(safety_backup["file_path"], rollback_stage)
-                _remove_sqlite_sidecars(active_database)
-                os.replace(rollback_stage, active_database)
-                rollback_stage = None
-                from database.database import init_database
-                init_database()
-                _verify_active_database(active_database)
-                logger.info("Original database restored from safety backup.")
-            except Exception:
-                logger.exception("CRITICAL: automatic database rollback failed.")
+        logger.exception("Database restore failed; attempting rollback from safety backup.")
+        try:
+            _restore_into_existing_database(safety_backup["file_path"], active_database)
+            from database.database import init_database
+            init_database()
+            _verify_active_database(active_database)
+            logger.info("Original database restored from safety backup.")
+        except Exception:
+            logger.exception("CRITICAL: automatic database rollback failed.")
         raise
-    finally:
-        for temporary_path in (staged_path, rollback_stage):
-            if temporary_path and os.path.exists(temporary_path):
-                try:
-                    os.remove(temporary_path)
-                except OSError:
-                    logger.exception("Could not remove temporary restore file: %s", temporary_path)
 
 
 def apply_pending_restore():
