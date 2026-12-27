@@ -196,13 +196,18 @@ def register_admin_handlers(bot):
                     )
                 )
 
-                bot.edit_message_text(
-                    text,
-                    call.message.chat.id,
-                    call.message.message_id,
-                    reply_markup=markup,
-                    parse_mode="HTML"
-                )
+                try:
+                    bot.edit_message_text(
+                        text,
+                        call.message.chat.id,
+                        call.message.message_id,
+                        reply_markup=markup,
+                        parse_mode="HTML"
+                    )
+                except Exception as edit_error:
+                    # A no-change refresh is normal; Telegram reports it as an API error.
+                    if "message is not modified" not in str(edit_error).lower():
+                        raise
 
             # BACKUP & RECOVERY
             elif data == "admin_backup":
