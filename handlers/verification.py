@@ -568,7 +568,7 @@ def register_verification_handlers(bot):
                 SELECT target_group_id
                 FROM user_group_status
                 WHERE user_id = ?
-                AND restriction_status = 'restricted'
+                AND LOWER(restriction_status) = 'restricted'
             """, (user_id,)).fetchall()
 
         finally:
@@ -583,6 +583,26 @@ def register_verification_handlers(bot):
             """, (user_id,)).fetchall()
         finally:
             conn.close()
+
+        # Recover restrictions that exist in Telegram but have no DB row.
+        if not records:
+            recovered_records = []
+            for target_group in get_target_groups():
+                target_group_id = target_group["group_id"]
+                try:
+                    member = bot.get_chat_member(target_group_id, user_id)
+                    if member.status == "restricted" and getattr(member, "is_member", True):
+                        recovered_records.append({"target_group_id": target_group_id})
+                        logger.info(
+                            "Recovered missing restriction record for user %s in group %s",
+                            user_id, target_group_id
+                        )
+                except Exception:
+                    logger.debug(
+                        "Could not inspect user %s in target group %s",
+                        user_id, target_group_id, exc_info=True
+                    )
+            records = recovered_records
 
         if not records and not source_records:
             try:
