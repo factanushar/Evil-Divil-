@@ -424,27 +424,41 @@ SOURCE_RESTRICTION_SECONDS = 10
 
 
 def _release_source_user_after_delay(bot, source_group_id, user_id, notice_message_id):
-    """Temporarily release an unverified user so their next message is rechecked."""
+    """After 10 seconds, release the user; keep them released if they joined all channels."""
     try:
-        # Do not release the user if they completed verification during the delay.
         channels = get_compulsory_channels()
-        if channels and all(
+        is_verified = bool(channels) and all(
             check_channel_membership(bot, user_id, channel["group_id"])
             for channel in channels
-        ):
-            set_source_user_status(user_id, source_group_id, "verified", "unrestricted")
-        else:
-            bot.restrict_chat_member(
-                source_group_id,
-                user_id,
-                permissions=unrestricted_permissions()
+        )
+
+        # IMPORTANT: updating the database alone does not remove Telegram's
+        # restriction. Always call Telegram's API in BOTH branches.
+        bot.restrict_chat_member(
+            source_group_id,
+            user_id,
+            permissions=unrestricted_permissions()
+        )
+
+        if is_verified:
+            set_source_user_status(
+                user_id, source_group_id, "verified", "unrestricted"
             )
+            logger.info(
+                "Auto-unrestricted verified user %s in source group %s after delay",
+                user_id, source_group_id
+            )
+        else:
             set_source_user_status(
                 user_id, source_group_id, "pending", "temporarily_unrestricted"
             )
+            logger.info(
+                "Temporarily unrestricted unverified user %s in source group %s",
+                user_id, source_group_id
+            )
     except Exception:
         logger.exception(
-            "Could not release source-group user %s after temporary restriction",
+            "Could not release source-group user %s after 10-second delay",
             user_id
         )
 
@@ -462,6 +476,23 @@ def restrict_source_user(bot, source_group_id, user, message=None):
         return
 
     if all(check_channel_membership(bot, user.id, ch["group_id"]) for ch in channels):
+        # The member may have joined all channels during the 10-second window
+        # without pressing VERIFY. If Telegram still shows a restriction, clear
+        # it here as a second safety net before allowing the message through.
+        try:
+            bot.restrict_chat_member(
+                source_group_id,
+                user.id,
+                permissions=unrestricted_permissions()
+            )
+            set_source_user_status(
+                user.id, source_group_id, "verified", "unrestricted"
+            )
+        except Exception:
+            logger.exception(
+                "Could not unrestrict channel-verified user %s in source group %s",
+                user.id, source_group_id
+            )
         return
 
     # Remove every message sent before verification, including messages sent
